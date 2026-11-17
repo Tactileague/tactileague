@@ -1183,6 +1183,7 @@
             <button class="btn-ghost" onclick="exportData()">Exporter mes données</button>
             <button class="btn-ghost" onclick="document.getElementById('import-file').click()">Importer</button>
             <button class="btn-ghost" onclick="partagerDonnees()">📤 Partager mes données</button>
+            <button class="btn-ghost" onclick="openGeminiKeyModal()">🤖 Clé IA</button>
           </div>
           <input type="file" id="import-file" accept="application/json,.json" style="display:none" onchange="if(this.files[0]) importDataFromFile(this.files[0])">
         </div>
@@ -1427,84 +1428,146 @@
 <script src="https://cdnjs.cloudflare.com/ajax/libs/firebase/10.12.2/firebase-firestore-compat.min.js"></script>
 
 <script>
-/* ==================== CONFIGURATION IA (OpenRouter) ====================
-   Clé API OpenRouter — visible ici pour pouvoir être changée facilement.
-   ATTENTION : dans un APK/HTML distribué, cette clé est récupérable par
-   décompilation. Si elle est un jour épuisée / révoquée / abusée par un
-   tiers, il suffit de la remplacer ici par une nouvelle clé OpenRouter. */
-const OPENROUTER_API_KEY = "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";
-/* "openrouter/free" est un routeur qui choisit automatiquement un modèle
-   gratuit disponible sur OpenRouter : si un modèle précis disparaît du
-   catalogue gratuit, le routeur en reprend un autre tout seul, sans que
-   l'application plante. */
-const OPENROUTER_MODEL = "openrouter/free";
-const OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions";
-/* En-têtes recommandés par OpenRouter pour une app locale (APK/HTML hors navigateur web classique). */
-const OPENROUTER_REFERER = "https://localhost";
-const OPENROUTER_APP_TITLE = "Tactileague";
+/* ==================== CONFIGURATION IA (Google Gemini) ====================
+   SÉCURITÉ : la clé API n'est JAMAIS écrite dans ce fichier (il est publié sur GitHub : tout le monde
+   pourrait la lire). Elle se saisit une fois par appareil (Outils → « 🤖 Clé IA ») et reste uniquement dans
+   le navigateur de cet appareil : elle n'est ni envoyée dans le cloud, ni incluse dans les exports.
+   Modèles gratuits essayés dans l'ordre ; si l'un est indisponible ou a atteint son quota, le suivant prend le relais. */
+const GEMINI_MODELS = ["gemini-3.6-flash", "gemini-3.5-flash-lite"];
+const GEMINI_URL_BASE = "https://generativelanguage.googleapis.com/v1beta/models/";
+const GEMINI_KEY_STORAGE = "tactileague:geminiKey";
+let geminiKeyMemory = '';
+function getGeminiKey(){
+  try{ const k = localStorage.getItem(GEMINI_KEY_STORAGE); if(k) return k; }catch(e){}
+  return geminiKeyMemory;
+}
+function setGeminiKey(k){
+  geminiKeyMemory = k || '';
+  try{ if(k) localStorage.setItem(GEMINI_KEY_STORAGE, k); else localStorage.removeItem(GEMINI_KEY_STORAGE); }catch(e){}
+}
 /* Consigne système commune : toujours répondre en français, ton professionnel et structuré. */
-const OPENROUTER_SYSTEM_BASE = "Tu es un assistant intégré à une application de gestion d'équipe de football. Tu réponds TOUJOURS en français, avec un ton professionnel, clair et bien structuré, adapté à un usage par un éducateur sportif. N'utilise jamais une autre langue que le français, même si les données fournies contiennent des mots étrangers.";
+const AI_SYSTEM_BASE = "Tu es un assistant intégré à une application de gestion d'équipe de football. Tu réponds TOUJOURS en français, avec un ton professionnel, clair et bien structuré, adapté à un usage par un éducateur sportif. N'utilise jamais une autre langue que le français, même si les données fournies contiennent des mots étrangers.";
 
-/* Appel générique vers OpenRouter, utilisé par toutes les fonctions IA de l'application.
+function dataUrlToInlinePart(url){
+  const m = /^data:([^;,]+);base64,([\s\S]*)$/.exec(url || '');
+  return m ? { inlineData: { mimeType: m[1], data: m[2] } } : null;
+}
+
+/* Appel générique vers Google Gemini, utilisé par toutes les fonctions IA de l'application.
    - prompt : message utilisateur simple (cas le plus courant)
    - messages : historique complet de conversation (remplace "prompt" si fourni)
    - system : consigne système spécifique à ajouter à la consigne de base (français + pro)
-   - maxTokens : longueur maximale de la réponse
+   - maxTokens : longueur souhaitée de la réponse
+   - images : liste d'URLs de données (data:image/...;base64,...) à joindre au message
    Lève une erreur avec un message clair en cas de problème réseau / API, à charge de
-   l'appelant de l'afficher (voir handleOpenRouterError). */
-async function callOpenRouterAPI({ prompt, messages, system, maxTokens = 1500, images } = {}){
+   l'appelant de l'afficher (voir handleAIError). */
+async function callAI({ prompt, messages, system, maxTokens = 1500, images } = {}){
   if(typeof navigator !== 'undefined' && navigator.onLine === false){
     throw new Error("Vous semblez être hors connexion. Vérifiez l'accès internet de votre téléphone et réessayez.");
   }
-  /* images (facultatif) : liste d'URLs de données (data:image/...;base64,...) à joindre au message,
-     pour les requêtes qui demandent à l'IA d'observer une image. Le modèle gratuit sélectionné par
-     "openrouter/free" ne prend pas toujours en charge la vision : l'appelant doit prévoir un repli
-     texte seul en cas d'échec (voir genererAnalyseSeanceIA). */
-  const finalMessages = (messages && messages.length) ? messages
-    : (images && images.length)
-      ? [{ role: "user", content: [{ type: "text", text: prompt }, ...images.map(url => ({ type: "image_url", image_url: { url } }))] }]
-      : [{ role: "user", content: prompt }];
-  const systemPrompt = system ? `${OPENROUTER_SYSTEM_BASE}\n\n${system}` : OPENROUTER_SYSTEM_BASE;
-
-  let response;
-  try{
-    response = await fetch(OPENROUTER_URL, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "Authorization": "Bearer " + OPENROUTER_API_KEY,
-        "HTTP-Referer": OPENROUTER_REFERER,
-        "X-Title": OPENROUTER_APP_TITLE
-      },
-      body: JSON.stringify({
-        model: OPENROUTER_MODEL,
-        max_tokens: maxTokens,
-        messages: [{ role: "system", content: systemPrompt }, ...finalMessages]
-      })
-    });
-  }catch(networkErr){
-    console.error('Erreur réseau OpenRouter :', networkErr);
-    throw new Error("Impossible de contacter le serveur IA. Vérifiez votre connexion internet (Wi-Fi ou données mobiles) et réessayez.");
+  const key = getGeminiKey();
+  if(!key){
+    openGeminiKeyModal();
+    throw new Error("Aucune clé IA n'est enregistrée sur cet appareil. Saisissez votre clé Google Gemini dans la fenêtre qui s'ouvre, puis relancez la génération.");
   }
+  const systemPrompt = system ? `${AI_SYSTEM_BASE}\n\n${system}` : AI_SYSTEM_BASE;
+  let contents;
+  if(messages && messages.length){
+    contents = messages.filter(m => m.role !== 'system').map(m => ({
+      role: m.role === 'assistant' ? 'model' : 'user',
+      parts: [{ text: typeof m.content === 'string' ? m.content : (Array.isArray(m.content) ? m.content.filter(p => p.type === 'text').map(p => p.text).join('\n') : '') }]
+    }));
+  }else{
+    const parts = [{ text: prompt }];
+    (images || []).forEach(u => { const part = dataUrlToInlinePart(u); if(part) parts.push(part); });
+    contents = [{ role: 'user', parts }];
+  }
+  /* La limite inclut la « réflexion » interne du modèle : on prévoit de la marge pour ne pas tronquer la réponse. */
+  const body = { systemInstruction: { parts: [{ text: systemPrompt }] }, contents, generationConfig: { maxOutputTokens: Math.min(maxTokens * 2 + 4000, 20000) } };
 
-  if(!response.ok){
+  let lastErr = null;
+  for(const model of GEMINI_MODELS){
+    let response;
+    try{
+      response = await fetch(GEMINI_URL_BASE + model + ':generateContent', {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "x-goog-api-key": key },
+        body: JSON.stringify(body)
+      });
+    }catch(networkErr){
+      console.error('Erreur réseau Gemini :', networkErr);
+      throw new Error("Impossible de contacter le serveur IA. Vérifiez votre connexion internet (Wi-Fi ou données mobiles) et réessayez.");
+    }
+    if(response.ok){
+      const data = await response.json();
+      const cand = data && data.candidates && data.candidates[0];
+      const text = ((cand && cand.content && cand.content.parts) || []).filter(p => typeof p.text === 'string' && !p.thought).map(p => p.text).join('').trim();
+      if(text) return text;
+      const reason = (data && data.promptFeedback && data.promptFeedback.blockReason) || (cand && cand.finishReason) || '';
+      console.error('Réponse Gemini vide (' + model + ') :', reason);
+      lastErr = new Error("L'IA n'a renvoyé aucune réponse exploitable" + (reason ? " (" + reason + ")" : "") + ". Reformulez ou réessayez.");
+      continue;
+    }
     let detail = '';
     try{ const errJson = await response.json(); detail = (errJson && errJson.error && errJson.error.message) || ''; }catch(_e){}
-    console.error('Erreur API OpenRouter :', response.status, detail);
-    throw new Error("Le service IA a renvoyé une erreur" + (detail ? " (" + detail + ")" : " (code " + response.status + ")") + ". Réessayez dans quelques instants.");
+    console.error('Erreur API Gemini (' + model + ') :', response.status, detail);
+    if(response.status === 400 && /API key not valid|API_KEY_INVALID|API key expired/i.test(detail)){
+      throw new Error("La clé IA enregistrée est invalide ou expirée. Vérifiez-la dans Outils → « 🤖 Clé IA ».");
+    }
+    if(response.status === 400){
+      throw new Error("Le service IA a refusé la demande" + (detail ? " (" + detail + ")" : "") + ".");
+    }
+    if(response.status === 401 || response.status === 403){
+      lastErr = new Error("Clé IA refusée par Google (code " + response.status + ")" + (detail ? " : " + detail : "") + ". Vérifiez la clé et ses restrictions (site autorisé : tactileague.github.io) dans Outils → « 🤖 Clé IA ».");
+      continue;
+    }
+    if(response.status === 429){
+      lastErr = new Error("Limite gratuite Gemini atteinte (quota par minute ou par jour). Patientez une minute puis réessayez.");
+      continue;
+    }
+    lastErr = new Error("Le service IA a renvoyé une erreur" + (detail ? " (" + detail + ")" : " (code " + response.status + ")") + ". Réessayez dans quelques instants.");
   }
-
-  const resData = await response.json();
-  const text = resData && resData.choices && resData.choices[0] && resData.choices[0].message && resData.choices[0].message.content
-    ? resData.choices[0].message.content.trim() : '';
-  if(!text) throw new Error("L'IA n'a renvoyé aucune réponse exploitable. Réessayez.");
-  return text;
+  throw lastErr || new Error("Le service IA est indisponible. Réessayez dans quelques instants.");
 }
 
-/* Affiche une alerte claire à l'écran à partir d'une erreur de callOpenRouterAPI. */
-function handleOpenRouterError(err, context){
+/* Affiche une alerte claire à l'écran à partir d'une erreur de callAI. */
+function handleAIError(err, context){
   console.error(context || 'Erreur IA', err);
   alert((err && err.message) ? err.message : "Une erreur inattendue est survenue lors de la génération IA. Réessayez.");
+}
+
+/* ---------- Fenêtre « Clé IA » ---------- */
+function openGeminiKeyModal(){
+  const has = !!getGeminiKey();
+  openModal(`
+    <div class="modal-header"><h2>🤖 Clé IA (Google Gemini)</h2><button class="modal-close" onclick="closeModal()">✕</button></div>
+    <div class="hint" style="margin-bottom:12px;">La clé reste <strong>uniquement dans le navigateur de cet appareil</strong> : elle n'est écrite ni dans l'application publiée, ni dans le cloud, ni dans les exports. À saisir une fois sur chaque appareil.<br>Pour l'obtenir (gratuit) : aistudio.google.com → <em>Get API key</em> → <em>Create API key</em>.</div>
+    <div class="form-grid"><div><label>Clé API Gemini</label><input type="password" id="gemini-key-input" placeholder="Collez votre clé ici" autocomplete="off" autocapitalize="off" spellcheck="false"></div></div>
+    <div class="hint" id="gemini-key-status" style="margin-top:8px;">${has ? '✓ Une clé est enregistrée sur cet appareil.' : 'Aucune clé enregistrée sur cet appareil.'}</div>
+    <button class="btn-primary" style="width:100%; margin-top:14px;" onclick="enregistrerCleGemini()">Enregistrer et tester la clé</button>
+    ${has ? '<button class="btn-danger-outline" style="width:100%; margin-top:10px;" onclick="supprimerCleGemini()">Supprimer la clé de cet appareil</button>' : ''}`);
+}
+async function enregistrerCleGemini(){
+  const input = document.getElementById('gemini-key-input'), status = document.getElementById('gemini-key-status');
+  const k = ((input && input.value) || '').trim();
+  if(k.length < 20 || /\s/.test(k)){ if(status) status.textContent = '⚠ Clé incorrecte : collez la clé complète, sans espace.'; return; }
+  const previous = getGeminiKey();
+  setGeminiKey(k);
+  if(status) status.textContent = 'Test de la clé en cours…';
+  try{
+    await callAI({ prompt: 'Réponds uniquement par le mot : OK', maxTokens: 20 });
+    if(status) status.textContent = '✓ Clé enregistrée : elle fonctionne.';
+    if(input) input.value = '';
+  }catch(e){
+    if(/Limite gratuite/.test(e.message || '')){ if(status) status.textContent = '✓ Clé enregistrée (quota momentanément atteint : réessayez dans une minute).'; return; }
+    setGeminiKey(previous);
+    if(status) status.textContent = '⚠ Clé non enregistrée : ' + ((e && e.message) || 'test impossible.');
+  }
+}
+function supprimerCleGemini(){
+  if(!confirm('Supprimer la clé IA de cet appareil ? Les fonctions IA ne marcheront plus tant qu\'une clé n\'est pas saisie.')) return;
+  setGeminiKey('');
+  openGeminiKeyModal();
 }
 
 /* Logo officiel ASSM (image intégrée en base64) */
@@ -3346,14 +3409,14 @@ async function generateAppreciation(id, context){
     const j = data.find(p => p.id === id); if(!j) throw new Error('Joueur introuvable');
     const stats = await computePlayerMatchStats(id);
     const prompt = await buildPlayerAppreciationPrompt(j, stats);
-    const text = await callOpenRouterAPI({ prompt, maxTokens: 1200 });
+    const text = await callAI({ prompt, maxTokens: 1200 });
 
     j.appreciation = text;
     await saveData('effectif', data);
     if(context === 'bubble') openPlayerSidePanel(id); else openPlayerDetail(id, 'infos');
   }catch(err){
     if(btn){ btn.disabled = false; btn.innerHTML = originalLabel; }
-    handleOpenRouterError(err, 'generateAppreciation');
+    handleAIError(err, 'generateAppreciation');
   }
 }
 /* Construit le prompt de l'auto-évaluation IA en rassemblant TOUTES les données du joueur,
@@ -5006,7 +5069,7 @@ Réponds UNIQUEMENT avec un tableau JSON valide, sans texte autour, sans balises
   {"question":"...","options":[{"niveau":1,"texte":"..."},{"niveau":2,"texte":"..."},{"niveau":3,"texte":"..."},{"niveau":4,"texte":"..."},{"niveau":5,"texte":"..."}]},
   ...
 ]`;
-    const text = await callOpenRouterAPI({ prompt, maxTokens: 2000 });
+    const text = await callAI({ prompt, maxTokens: 2000 });
     const clean = text.replace(/```json|```/g, '').trim();
     const parsed = JSON.parse(clean);
     if(!Array.isArray(parsed) || parsed.length !== criteres.length) throw new Error('Format inattendu');
@@ -6883,13 +6946,13 @@ Rédige un paragraphe d'environ 8 à 12 lignes, en français, sous forme d'un te
   try{
     let text;
     try{
-      text = await callOpenRouterAPI({ prompt, images, maxTokens: 900 });
+      text = await callAI({ prompt, images, maxTokens: 900 });
     }catch(errAvecImages){
       /* Le modèle gratuit sélectionné ne prend peut-être pas en charge la vision : on retente en
          texte seul (titres des exercices uniquement) plutôt que d'échouer complètement. */
       if(images.length){
         console.error('Analyse IA avec images impossible, repli en texte seul', errAvecImages);
-        text = await callOpenRouterAPI({ prompt, maxTokens: 900 });
+        text = await callAI({ prompt, maxTokens: 900 });
       }else{
         throw errAvecImages;
       }
@@ -6897,7 +6960,7 @@ Rédige un paragraphe d'environ 8 à 12 lignes, en français, sous forme d'un te
     const notesEl = document.getElementById('se-notes');
     notesEl.value = notesEl.value.trim() ? (notesEl.value.trim() + '\n\n' + text) : text;
   }catch(err){
-    handleOpenRouterError(err, 'genererAnalyseSeanceIA');
+    handleAIError(err, 'genererAnalyseSeanceIA');
   }finally{
     if(btn){ btn.disabled = false; btn.innerHTML = originalLabel; }
   }
@@ -7230,7 +7293,7 @@ Réponds UNIQUEMENT avec un tableau JSON valide, sans texte autour, sans balises
   ...
 ]`;
 
-    const text = await callOpenRouterAPI({ prompt, maxTokens: 3000 });
+    const text = await callAI({ prompt, maxTokens: 3000 });
     const clean = text.replace(/```json|```/g, '').trim();
     const parsed = JSON.parse(clean);
     if(!Array.isArray(parsed)) throw new Error('Format inattendu');
@@ -8613,7 +8676,7 @@ Pour CHAQUE question, propose entre 4 et 5 réponses possibles, courtes (une phr
 Réponds UNIQUEMENT avec un tableau JSON valide de 5 éléments, sans texte autour, sans balises markdown, au format :
 [{"question":"...","options":["...","...","...","..."]}]`;
 
-    const text = await callOpenRouterAPI({ prompt, maxTokens: 1400 });
+    const text = await callAI({ prompt, maxTokens: 1400 });
     const clean = text.replace(/```json|```/g, '').trim();
     const parsed = JSON.parse(clean);
     if(!Array.isArray(parsed) || !parsed.length) throw new Error('Format inattendu');
@@ -8720,10 +8783,10 @@ ${qaTxt}
 
 Rédige un rapport de match complet, structuré et agréable à lire, en français, à partir de TOUTES ces informations combinées (données chiffrées du match, compte-rendu manuel et réponses au questionnaire). N'invente aucune information qui ne serait pas déductible de ce qui précède ; si une information manque, ne l'évoque simplement pas. Structure ton rapport avec des sections courtes du type : Résumé du match, Analyse collective, Points positifs, Points à travailler, Conclusion et pistes pour les prochains entraînements. N'utilise pas de syntaxe Markdown complexe (pas de titres avec #, pas de listes à puces avec -/*) : sépare simplement les sections par des sauts de ligne et mets en avant chaque titre de section avec des **doubles astérisques**. Réponds uniquement avec le texte du rapport, sans préambule ni commentaire autour.`;
 
-    const text = await callOpenRouterAPI({ prompt, maxTokens: 1500 });
+    const text = await callAI({ prompt, maxTokens: 1500 });
     return text || "Le rapport n'a pas pu être généré, veuillez réessayer.";
   }catch(err){
-    handleOpenRouterError(err, 'genererRapportIAMatchTexte');
+    handleAIError(err, 'genererRapportIAMatchTexte');
     return "⚠️ " + ((err && err.message) ? err.message : "Une erreur est survenue lors de la génération du rapport IA. Veuillez réessayer.");
   }
 }
@@ -9028,7 +9091,7 @@ Règles impératives sur les 5 réponses de chaque question, à respecter scrupu
 Réponds UNIQUEMENT avec un tableau JSON valide, sans texte autour, sans balises markdown, contenant exactement ${criteres.length} éléments (l'ordre n'a pas d'importance, chaque élément indique explicitement sa qualité via "indiceQualite", qui reprend le numéro de la liste ci-dessus), au format :
 [{"indiceQualite":1,"question":"...","options":[{"niveau":1,"texte":"..."},{"niveau":2,"texte":"..."},{"niveau":3,"texte":"..."},{"niveau":4,"texte":"..."},{"niveau":5,"texte":"..."}]}]`;
 
-    const text = await callOpenRouterAPI({ prompt, maxTokens: 2000 });
+    const text = await callAI({ prompt, maxTokens: 2000 });
     const clean = text.replace(/```json|```/g, '').trim();
     const parsed = JSON.parse(clean);
     if(!Array.isArray(parsed)) throw new Error('Format inattendu');
