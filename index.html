@@ -1406,8 +1406,10 @@
     <div class="exf-fullscreen-toolbar">
       <button type="button" class="exfiche-tbtn" style="background:var(--blue-3); color:#fff; border-color:var(--blue-3); font-weight:700;" onclick="openExficheElementsModal()">🧰 Éléments (pions, flèches, zones, matériel)</button>
       <button type="button" class="exfiche-tbtn danger exf-supprimer-btn" onclick="exficheSetTool('supprimer')">🗑️ Supprimer un élément</button>
+      <button type="button" class="exfiche-tbtn" style="background:#6a1b9a; color:#fff; border-color:#6a1b9a; font-weight:700;" onclick="document.getElementById('exf-image-input').click()">🖼 Ajouter une image</button>
       <button type="button" class="exfiche-tbtn exf-rotation-btn" onclick="exficheSetTool('rotation')">🔄 Tourner un élément</button>
       <button type="button" class="exfiche-tbtn danger" onclick="exficheClearTerrain()">Tout effacer le terrain</button>
+      <input type="file" id="exf-image-input" accept="image/*" style="display:none" onchange="if(this.files[0]) exficheImportImage(this.files[0]); this.value='';">
     </div>
     <button type="button" class="modal-close" onclick="closeExficheFullscreen()" title="Fermer le plein écran">✕</button>
   </div>
@@ -5531,7 +5533,7 @@ async function renderExerciseBankDetailPanel(id){
     </div>
     <button class="btn-danger-outline" style="width:100%; margin-top:4px;" onclick="deleteExerciseBankItem('${ex.id}')">Supprimer cet exercice</button>`;
   const canvas = document.getElementById('exb-detail-canvas-' + ex.id);
-  if(canvas) drawFicheOnCanvas(canvas.getContext('2d'), ex, canvas.width, canvas.height, false);
+  if(canvas) exficheDrawFicheWhenReady(canvas, ex);
 }
 /* Ouvre une bulle (modale) affichant l'image complète de la fiche/schéma de l'exercice en grand,
    à partir de l'encadré de détail. Réutilise drawFicheOnCanvas (même rendu que l'export). */
@@ -5546,7 +5548,7 @@ async function openExerciseBankPreview(id){
       <button type="button" class="btn-secondary" onclick="exportFichePNG('${ex.id}')">🖼️ Exporter en PNG (A4)</button>
     </div>`);
   const canvas = document.getElementById('exb-preview-canvas');
-  if(canvas) drawFicheOnCanvas(canvas.getContext('2d'), ex, canvas.width, canvas.height, false);
+  if(canvas) exficheDrawFicheWhenReady(canvas, ex);
 }
 async function deleteExerciseBankItem(id){
   openConfirmModal('Supprimer cet exercice de la banque ?', async () => {
@@ -5555,6 +5557,106 @@ async function deleteExerciseBankItem(id){
     if(exbSelectedId === id) exbSelectedId = null;
     if(await saveData('exercicesBanque', filtered)) renderExerciseBank();
   });
+}
+
+/* ---------- Images importées dans le schéma (ex. un schéma réalisé sur Canva) ----------
+   terrain.images = [{ id, src (URL de données), ratio (largeur/hauteur de l'image), x, y, w }]
+   x, y, w sont en % de la largeur/hauteur du terrain ; la hauteur est déduite de w et du ratio, pour que l'image
+   ne soit jamais déformée, que l'on soit en plein écran ou dans la fiche complète. Les images sont dessinées
+   derrière tous les autres éléments (pions, matériel, flèches...), qui restent donc modifiables par-dessus. */
+const exficheImgCache = new Map(); // id -> { src, img, promise }
+function exficheLoadImg(item){
+  let c = exficheImgCache.get(item.id);
+  if(!c || c.src !== item.src){
+    const img = new Image();
+    const promise = new Promise(resolve => {
+      img.onload = () => { resolve(img); try{ if(exficheEditing) exficheRedraw(); }catch(e){} };
+      img.onerror = () => resolve(null);
+    });
+    img.src = item.src;
+    c = { src: item.src, img, promise };
+    exficheImgCache.set(item.id, c);
+  }
+  return c;
+}
+/* Image prête à être dessinée (ou null : le chargement est alors lancé et le dessin se rafraîchit tout seul). */
+function exficheGetImgElement(item){
+  const c = exficheLoadImg(item);
+  return (c.img.complete && c.img.naturalWidth) ? c.img : null;
+}
+/* Attend que toutes les images d'une fiche soient chargées (avant un export ou un aperçu fixe). */
+function exficheEnsureImages(ex){
+  const imgs = (ex && ex.terrain && ex.terrain.images) || [];
+  return Promise.all(imgs.map(it => exficheLoadImg(it).promise));
+}
+async function exficheDrawFicheWhenReady(canvas, ex){
+  await exficheEnsureImages(ex);
+  drawFicheOnCanvas(canvas.getContext('2d'), ex, canvas.width, canvas.height, false);
+}
+/* Dimensions (px) de la zone « terrain » du canevas, selon que l'on est en plein écran ou dans la fiche complète. */
+function exficheZonePx(){
+  const canvas = document.getElementById('exfiche-canvas');
+  return exficheFullscreenMode ? { w: canvas.width, h: canvas.height } : exficheGetPitchZone(canvas.width, canvas.height);
+}
+/* Hauteur de l'image en % de la hauteur du terrain (déduite de sa largeur et de son ratio). */
+function exficheImgHeightPct(im, zone){
+  const z = zone || exficheZonePx();
+  return im.w * (z.w / z.h) / (im.ratio || 1);
+}
+/* Réduit l'image (côté le plus long ≤ 1600 px) et la convertit en URL de données légère : un schéma Canva peut
+   peser plusieurs Mo, ce qui alourdirait l'application et la sauvegarde en ligne. */
+function exficheProcessImageFile(file){
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error("Impossible de lire ce fichier."));
+    reader.onload = () => {
+      const img = new Image();
+      img.onerror = () => reject(new Error("Ce fichier n'est pas une image lisible (formats conseillés : PNG ou JPG)."));
+      img.onload = () => {
+        const MAX = 1600;
+        const k = Math.min(1, MAX / Math.max(img.naturalWidth, img.naturalHeight));
+        const w = Math.max(1, Math.round(img.naturalWidth * k)), h = Math.max(1, Math.round(img.naturalHeight * k));
+        const c = document.createElement('canvas'); c.width = w; c.height = h;
+        const cx = c.getContext('2d');
+        let out = '';
+        if(file.type === 'image/png'){ /* le PNG conserve la transparence : on le garde tant qu'il reste léger */
+          cx.drawImage(img, 0, 0, w, h); out = c.toDataURL('image/png');
+        }
+        if(!out || out.length > 1200000){
+          cx.fillStyle = '#ffffff'; cx.fillRect(0, 0, w, h); cx.drawImage(img, 0, 0, w, h);
+          let q = 0.9; out = c.toDataURL('image/jpeg', q);
+          while(out.length > 900000 && q > 0.5){ q -= 0.1; out = c.toDataURL('image/jpeg', q); }
+        }
+        resolve({ src: out, ratio: w / h });
+      };
+      img.src = reader.result;
+    };
+    reader.readAsDataURL(file);
+  });
+}
+async function exficheImportImage(file){
+  if(!exficheEditing || !file) return;
+  if(file.type && !/^image\//.test(file.type)){ alert("Ce fichier n'est pas une image. Choisissez un PNG ou un JPG."); return; }
+  try{
+    const { src, ratio } = await exficheProcessImageFile(file);
+    const t = exficheEditing.terrain;
+    const zone = exficheZonePx();
+    const A = zone.w / zone.h;
+    /* Placement initial : l'image occupe le terrain au maximum, sans être déformée, centrée. */
+    let w = (ratio >= A) ? 100 : 100 * ratio / A;
+    const item = { id: uid(), src, ratio, x: 0, y: 0, w };
+    const h = exficheImgHeightPct(item, zone);
+    item.x = (100 - w) / 2; item.y = (100 - h) / 2;
+    (t.images = t.images || []).push(item);
+    exficheAddedStack.push({ kind:'image', id: item.id });
+    exficheSelected = { kind:'image', id: item.id };
+    exficheTool = null;
+    exficheRedraw();
+    exficheSetHint('Image ajoutée : faites-la glisser pour la déplacer, tirez son coin bleu (en bas à droite) pour la redimensionner. Les pions, flèches et matériel s’ajoutent par-dessus. "Suppr" la supprime.');
+  }catch(err){
+    console.error('Import d\'image impossible', err);
+    alert((err && err.message) || "L'image n'a pas pu être importée. Essayez un autre fichier (PNG ou JPG).");
+  }
 }
 
 /* ---------- Éditeur de fiche ---------- */
@@ -5822,8 +5924,8 @@ function exficheSetTool(tool){
 }
 function exficheClearTerrain(){
   if(!exficheEditing) return;
-  openConfirmModal('Effacer tous les pions, flèches, ballon et portes du terrain ?', () => {
-    exficheEditing.terrain = { tokens:[], ballons:[], portes:[], fleches:[], materiels:[], zones:[], lignes:[] };
+  openConfirmModal('Effacer tous les pions, flèches, ballon, portes et images du terrain ?', () => {
+    exficheEditing.terrain = { tokens:[], ballons:[], portes:[], fleches:[], materiels:[], zones:[], lignes:[], images:[] };
     exficheSelected = null;
     exficheAddedStack = [];
     exficheRedraw();
@@ -5933,6 +6035,16 @@ function exficheFindNearestElement(pt, radiusPct){
     const d = distanceToSegmentPct(pt, {x:f.x1,y:f.y1}, {x:f.x2,y:f.y2});
     if(d <= radiusPct) return { kind:'fleche', id: f.id };
   }
+  /* Images importées : tout en dernier (elles sont derrière tout), la plus récente en premier. */
+  const zone = exficheZonePx(); const imgs = (t.images||[]);
+  for(let i = imgs.length - 1; i >= 0; i--){
+    const im = imgs[i], hPct = exficheImgHeightPct(im, zone);
+    if(Math.hypot((im.x + im.w) - pt.x, (im.y + hPct) - pt.y) <= radiusPct) return { kind:'image-resize', id: im.id };
+  }
+  for(let i = imgs.length - 1; i >= 0; i--){
+    const im = imgs[i], hPct = exficheImgHeightPct(im, zone);
+    if(pt.x >= im.x && pt.x <= im.x + im.w && pt.y >= im.y && pt.y <= im.y + hPct) return { kind:'image-move', id: im.id };
+  }
   return null;
 }
 function distanceToSegmentPct(p, a, b){
@@ -5959,6 +6071,7 @@ function exfichePointerDown(e){
     else if(hit.kind === 'zone-resize' || hit.kind === 'zone-move') t.zones = (t.zones||[]).filter(x => x.id !== hit.id);
     else if(hit.kind === 'ligne-p1' || hit.kind === 'ligne-p2' || hit.kind === 'ligne-move') t.lignes = (t.lignes||[]).filter(x => x.id !== hit.id);
     else if(hit.kind === 'fleche') t.fleches = t.fleches.filter(x => x.id !== hit.id);
+    else if(hit.kind === 'image-move' || hit.kind === 'image-resize') t.images = (t.images||[]).filter(x => x.id !== hit.id);
     exficheAddedStack = exficheAddedStack.filter(e => e.id !== hit.id);
     exficheSelected = null;
     exficheRedraw();
@@ -6009,7 +6122,9 @@ function exfichePointerDown(e){
     return;
   }
   exficheSelected = exficheNormalizeHit(hit);
-  exficheSetHint('Élément sélectionné (en surbrillance) : appuyez sur "Suppr" pour le supprimer, ou "Ctrl+D" pour le dupliquer.');
+  exficheSetHint((hit.kind === 'image-move' || hit.kind === 'image-resize')
+    ? 'Image sélectionnée : faites-la glisser pour la déplacer, tirez son coin bleu (en bas à droite) pour la redimensionner, ou appuyez sur "Suppr" pour la supprimer.'
+    : 'Élément sélectionné (en surbrillance) : appuyez sur "Suppr" pour le supprimer, ou "Ctrl+D" pour le dupliquer.');
   if(hit.kind === 'fleche'){ exficheRedraw(); return; }
   if(hit.kind === 'zone-move'){
     const z = (t.zones||[]).find(x => x.id === hit.id);
@@ -6017,6 +6132,9 @@ function exfichePointerDown(e){
   }else if(hit.kind === 'ligne-move'){
     const l = (t.lignes||[]).find(x => x.id === hit.id);
     exficheDragToken = l ? { kind:'ligne-move', id: hit.id, offX: pt.x - l.x1, offY: pt.y - l.y1 } : null;
+  }else if(hit.kind === 'image-move'){
+    const im = (t.images||[]).find(x => x.id === hit.id);
+    exficheDragToken = im ? { kind:'image-move', id: hit.id, offX: pt.x - im.x, offY: pt.y - im.y } : null;
   }else{
     exficheDragToken = hit;
   }
@@ -6026,7 +6144,7 @@ function exfichePointerDown(e){
    la sélection en surbrillance et les raccourcis clavier (Suppr / Ctrl+D). */
 function exficheNormalizeHit(hit){
   if(!hit) return null;
-  const KIND_MAP = { 'zone-move':'zone', 'zone-resize':'zone', 'ligne-p1':'ligne', 'ligne-p2':'ligne', 'ligne-move':'ligne' };
+  const KIND_MAP = { 'image-move':'image', 'image-resize':'image', 'zone-move':'zone', 'zone-resize':'zone', 'ligne-p1':'ligne', 'ligne-p2':'ligne', 'ligne-move':'ligne' };
   return { kind: KIND_MAP[hit.kind] || hit.kind, id: hit.id };
 }
 /* Supprime l'élément actuellement sélectionné (raccourci clavier "Suppr" en plein écran). */
@@ -6041,6 +6159,7 @@ function exficheDeleteSelected(){
   else if(sel.kind === 'zone') t.zones = (t.zones||[]).filter(x => x.id !== sel.id);
   else if(sel.kind === 'ligne') t.lignes = (t.lignes||[]).filter(x => x.id !== sel.id);
   else if(sel.kind === 'fleche') t.fleches = t.fleches.filter(x => x.id !== sel.id);
+  else if(sel.kind === 'image') t.images = (t.images||[]).filter(x => x.id !== sel.id);
   exficheAddedStack = exficheAddedStack.filter(e => !(e.kind === sel.kind && e.id === sel.id));
   exficheSelected = null;
   exficheDragToken = null;
@@ -6055,6 +6174,7 @@ function exficheDuplicateSelected(){
   const sel = exficheSelected;
   const OFF = 4; // décalage en % du terrain, pour distinguer la copie de l'original
   let newSel = null;
+  if(sel.kind === 'image'){ exficheSetHint('Une image ne peut pas être dupliquée : importez-la de nouveau si besoin.'); return; }
   if(sel.kind === 'token'){
     const src = t.tokens.find(x => x.id === sel.id);
     if(src){ const copy = Object.assign({}, src, { id: uid(), x: Math.min(99, src.x+OFF), y: Math.min(99, src.y+OFF) }); t.tokens.push(copy); newSel = { kind:'token', id: copy.id }; }
@@ -6099,6 +6219,7 @@ function exficheUndoLastElement(){
   else if(last.kind === 'zone') t.zones = (t.zones||[]).filter(x => x.id !== last.id);
   else if(last.kind === 'ligne') t.lignes = (t.lignes||[]).filter(x => x.id !== last.id);
   else if(last.kind === 'fleche') t.fleches = t.fleches.filter(x => x.id !== last.id);
+  else if(last.kind === 'image') t.images = (t.images||[]).filter(x => x.id !== last.id);
   if(exficheSelected && exficheSelected.kind === last.kind && exficheSelected.id === last.id) exficheSelected = null;
   exficheDragToken = null;
   exficheRedraw();
@@ -6146,6 +6267,22 @@ function exfichePointerMove(e){
   }else if(exficheDragToken.kind === 'materiel'){
     const m = (t.materiels||[]).find(x => x.id === exficheDragToken.id);
     if(m){ m.x = clampedX; m.y = clampedY; }
+  }else if(exficheDragToken.kind === 'image-move'){
+    const im = (t.images||[]).find(x => x.id === exficheDragToken.id);
+    if(im){
+      const hPct = exficheImgHeightPct(im);
+      im.x = Math.max(0, Math.min(100 - im.w, pt.x - exficheDragToken.offX));
+      im.y = Math.max(0, Math.min(100 - hPct, pt.y - exficheDragToken.offY));
+    }
+  }else if(exficheDragToken.kind === 'image-resize'){
+    const im = (t.images||[]).find(x => x.id === exficheDragToken.id);
+    if(im){
+      const zone = exficheZonePx();
+      let w = Math.max(5, Math.min(100 - im.x, clampedX - im.x));
+      /* La hauteur découle de la largeur (image jamais déformée) : on limite la largeur pour rester dans le terrain. */
+      const maxWByHeight = (100 - im.y) * (im.ratio || 1) * zone.h / zone.w;
+      im.w = Math.max(5, Math.min(w, maxWByHeight));
+    }
   }else if(exficheDragToken.kind === 'zone-move'){
     const z = (t.zones||[]).find(x => x.id === exficheDragToken.id);
     if(z){
@@ -6205,7 +6342,8 @@ async function exportFichePNG(id){
   const ex = items.find(x => x.id === id);
   if(ex) downloadFicheAsPNG(ex);
 }
-function downloadFicheAsPNG(ex){
+async function downloadFicheAsPNG(ex){
+  await exficheEnsureImages(ex);
   const canvas = document.createElement('canvas');
   canvas.width = 2481; canvas.height = 1754; // A4 paysage à ~300 dpi (2481x1754 px pour 297x210mm)
   drawFicheOnCanvas(canvas.getContext('2d'), ex, canvas.width, canvas.height, false);
@@ -6393,6 +6531,11 @@ function exficheDrawPitch(ctx, terrain, x, y, w, h, useGrassPhoto, selection){
     }
   }
   const toPx = (px, py) => [x + (px/100)*w, y + (py/100)*h];
+  (terrain.images||[]).forEach(im => {
+    const el = exficheGetImgElement(im); if(!el) return;
+    const dw = (im.w/100)*w, dh = dw / (im.ratio || (el.naturalWidth / el.naturalHeight));
+    ctx.drawImage(el, x + (im.x/100)*w, y + (im.y/100)*h, dw, dh);
+  });
   (terrain.zones||[]).forEach(z => {
     const [zx,zy] = toPx(z.x, z.y);
     exficheDrawZone(ctx, z, zx, zy, (z.w/100)*w, (z.h/100)*h);
@@ -6445,6 +6588,15 @@ function exficheDrawPitch(ctx, terrain, x, y, w, h, useGrassPhoto, selection){
     }else if(selection.kind === 'materiel'){
       const m = (terrain.materiels||[]).find(el => el.id === selection.id);
       if(m){ const [px,py] = toPx(m.x, m.y); const r = Math.min(w,h)*0.024; ctx.beginPath(); ctx.arc(px,py,r+11,0,Math.PI*2); ctx.stroke(); }
+    }else if(selection.kind === 'image'){
+      const im = (terrain.images||[]).find(el => el.id === selection.id);
+      if(im){
+        const bx = x + (im.x/100)*w, by = y + (im.y/100)*h, bw = (im.w/100)*w, bh = bw / (im.ratio || 1);
+        ctx.strokeRect(bx, by, bw, bh);
+        ctx.setLineDash([]); ctx.fillStyle = '#0a84ff'; ctx.strokeStyle = '#fff'; ctx.lineWidth = 3;
+        const hs = Math.max(14, Math.min(w,h)*0.03); /* poignée de redimensionnement, en bas à droite */
+        ctx.fillRect(bx+bw-hs/2, by+bh-hs/2, hs, hs); ctx.strokeRect(bx+bw-hs/2, by+bh-hs/2, hs, hs);
+      }
     }else if(selection.kind === 'zone'){
       const z = (terrain.zones||[]).find(el => el.id === selection.id);
       if(z){ const [zx,zy] = toPx(z.x, z.y); ctx.strokeRect(zx-6, zy-6, (z.w/100)*w+12, (z.h/100)*h+12); }
