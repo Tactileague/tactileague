@@ -1115,6 +1115,20 @@
   .sync-info{ flex-basis:100%; text-align:right; font-size:11px; line-height:1.3; color:#C7D3DC; }
   .sync-toast{ position:fixed; left:50%; bottom:24px; transform:translateX(-50%); max-width:90vw; background:#0f2a44; color:#fff; padding:12px 18px; border-radius:10px; font-size:13px; box-shadow:0 4px 18px rgba(0,0,0,.3); z-index:99999; }
 
+
+  /* ---- Rapport d'observation ---- */
+  .obs-head{ font-size:17px; margin:6px 0 4px; }
+  .obs-section{ background:#000; color:#fff; font-weight:800; font-size:13px; letter-spacing:.04em; text-transform:uppercase; padding:7px 10px; margin:18px 0 8px; border-radius:6px; }
+  .obs-block-title{ font-weight:800; font-size:13.5px; margin:12px 0 6px; }
+  .obs-table-wrap{ overflow-x:auto; }
+  .obs-table{ border-collapse:collapse; width:100%; font-size:12.5px; }
+  .obs-table th, .obs-table td{ border:1px solid rgba(0,0,0,0.22); padding:5px 8px; text-align:center; white-space:nowrap; }
+  .obs-table th{ background:#efefef; }
+  .obs-table td:first-child, .obs-table th:first-child{ text-align:left; white-space:normal; }
+  .obs-table td.g{ color:#17803f; } .obs-table td.r{ color:#c81e1e; } .obs-table td.b{ font-weight:800; }
+  .obs-table tr.tot td{ font-weight:800; background:#f6f6f6; }
+  .obs-notes{ font-size:13.5px; line-height:1.45; padding:8px 2px; }
+
   /* ================  FIN THEME FM 2011  ================ */
   .psr-field{ display:flex; align-items:center; gap:6px; }
   .psr-field label{ color:rgba(255,255,255,0.55); margin:0; font-size:11.5px; }
@@ -2163,24 +2177,26 @@ function cloudDocToItem(data, docsById, id){
   return data;
 }
 /* ---------- Récupération (cloud → cet appareil) ---------- */
+/* Lit dans le cloud tous les éléments d'une collection, tels que listés dans la sauvegarde `meta`. */
+async function fetchCloudKey(meta, key){
+  const want = (meta.manifest || {})[key] || {};
+  const snap = await itemsCollectionRef(key).get();
+  const docsById = {}; snap.docs.forEach(d => { docsById[d.id] = d.data(); });
+  const items = [];
+  Object.keys(want).forEach(id => {
+    if(docsById[id] === undefined) return;
+    const it = cloudDocToItem(docsById[id], docsById, id);
+    if(it && idOf(it) !== null) items.push(it);
+  });
+  const nWant = Object.keys(want).length;
+  if(items.length !== nWant) throw new Error('Sauvegarde en ligne incomplète pour « ' + key + ' » (' + items.length + '/' + nWant + '). Les données de cet appareil n\'ont pas été modifiées.');
+  return items;
+}
 async function restoreFromCloud(meta){
-  const manifest = meta.manifest || {}; const fetched = {};
-  for(const key of SYNC_COLLECTIONS){
-    const want = manifest[key] || {};
-    const snap = await itemsCollectionRef(key).get();
-    const docsById = {}; snap.docs.forEach(d => { docsById[d.id] = d.data(); });
-    const items = [];
-    Object.keys(want).forEach(id => {
-      if(docsById[id] === undefined) return;
-      const it = cloudDocToItem(docsById[id], docsById, id);
-      if(it && idOf(it) !== null) items.push(it);
-    });
-    const nWant = Object.keys(want).length;
-    if(items.length !== nWant) throw new Error('Sauvegarde en ligne incomplète pour « ' + key + ' » (' + items.length + '/' + nWant + '). Les données de cet appareil n\'ont pas été modifiées.');
-    fetched[key] = items;
-  }
+  const fetched = {};
+  for(const key of SYNC_COLLECTIONS) fetched[key] = await fetchCloudKey(meta, key);
   for(const key of SYNC_COLLECTIONS) await persistLocal(key, fetched[key]);
-  const st = await getSyncState(); st.baseSaveId = meta.saveId; st.dirty = false; await saveSyncState();
+  const st = await getSyncState(); st.baseSaveId = meta.saveId; st.baseManifest = meta.manifest || {}; st.dirty = false; await saveSyncState();
   lastCloudMeta = meta;
   if(typeof renderAll === 'function') renderAll();
   if(typeof refreshCounts === 'function') refreshCounts();
@@ -2250,12 +2266,90 @@ async function envoyerVersCloud(prevMeta){
     if(curId !== (prevMeta ? prevMeta.saveId : null)) throw new Error('CONFLIT_SAUVEGARDE');
     tx.set(ref, meta);
   });
-  st.baseSaveId = meta.saveId; st.dirty = (localChangeVer !== ver); await saveSyncState();
+  st.baseSaveId = meta.saveId; st.baseManifest = manifest; st.dirty = (localChangeVer !== ver); await saveSyncState();
   lastCloudMeta = meta; updateSyncUI();
   return { meta, uploaded: uploads.length, deleted: deletions.length };
 }
-/* ---------- Fenêtre de choix en cas de conflit ---------- */
-function askSyncConflict(kind, cloud){
+/* ---------- Fusion : deux appareils ont modifié des éléments DIFFÉRENTS (ex. deux coachs, deux matchs) ----------
+   Chaque élément (joueur, match, séance...) est comparé à 3 versions : celle de cet appareil, celle de la sauvegarde en
+   ligne, et celle du « point de départ » (la dernière sauvegarde que cet appareil a envoyée ou reçue).
+   - modifié seulement ici          → on garde la version d'ici (elle sera envoyée) ;
+   - modifié seulement en ligne     → on reçoit la version en ligne (y compris ajouts et suppressions) ;
+   - modifié des deux côtés         → conflit : l'application demande quelle version garder, élément par élément. */
+const SYNC_LABELS = { effectif:'Joueur', agenda:'Agenda', seances:'Séance', match:'Match', exercicesBanque:'Exercice', materiel:'Matériel' };
+function syncItemLabel(key, it){
+  const kind = SYNC_LABELS[key] || key;
+  if(!it) return kind + ' · (supprimé sur cet appareil)';
+  const name = it.nom || it.titre || it.adversaire || it.libelle || it.name || '';
+  const extra = (key === 'match' && it.date) ? ' (' + formatDate(it.date) + ')' : '';
+  return kind + ' · ' + (name || 'sans nom') + extra;
+}
+function itemHashes(arr){
+  const hashes = {}, byId = {};
+  arr.forEach(it => { const id = idOf(it); if(id === null) return; hashes[id] = cyrb53(JSON.stringify(it)); byId[id] = it; });
+  return { hashes, byId };
+}
+async function planFusion(cloud){
+  const st = await getSyncState();
+  const base = st.baseManifest || {}, cm = cloud.manifest || {};
+  const plan = { keys: {}, takeCloud: 0, keepLocal: 0, conflicts: [] };
+  for(const key of SYNC_COLLECTIONS){
+    const { hashes: lh, byId } = itemHashes(await loadData(key));
+    const b = base[key] || {}, c = cm[key] || {};
+    const ids = new Set([...Object.keys(lh), ...Object.keys(b), ...Object.keys(c)]);
+    const kp = { take: [], conflict: [] };
+    ids.forEach(id => {
+      const L = lh[id], B = b[id], C = c[id]; /* undefined = absent */
+      if(L === C) return;
+      if(L === B){ kp.take.push(id); plan.takeCloud++; }
+      else if(C === B){ plan.keepLocal++; }
+      else{ kp.conflict.push(id); plan.conflicts.push({ key, id, label: syncItemLabel(key, byId[id]) }); }
+    });
+    if(kp.take.length || kp.conflict.length) plan.keys[key] = kp;
+  }
+  return plan;
+}
+async function appliquerFusion(cloud, plan, resolution){
+  for(const key of Object.keys(plan.keys)){
+    const kp = plan.keys[key];
+    const cById = {}; (await fetchCloudKey(cloud, key)).forEach(it => { cById[idOf(it)] = it; });
+    const cm = (cloud.manifest || {})[key] || {};
+    const arr = (await loadData(key)).slice();
+    const apply = id => {
+      const i = arr.findIndex(it => idOf(it) === id);
+      if(cm[id] === undefined){ if(i >= 0) arr.splice(i, 1); }       /* supprimé en ligne */
+      else if(i >= 0) arr[i] = cById[id]; else arr.push(cById[id]);
+    };
+    kp.take.forEach(apply);
+    if(resolution === 'cloud') kp.conflict.forEach(apply);
+    await persistLocal(key, arr);
+  }
+  const st = await getSyncState();
+  st.baseSaveId = cloud.saveId; st.baseManifest = cloud.manifest || {};
+  st.dirty = plan.keepLocal > 0 || (resolution === 'local' && plan.conflicts.length > 0);
+  await saveSyncState(); lastCloudMeta = cloud;
+  if(typeof renderAll === 'function') renderAll();
+  if(typeof refreshCounts === 'function') refreshCounts();
+  updateSyncUI();
+}
+/* Fusionne cet appareil avec la sauvegarde en ligne `cloud`. Renvoie { plan, resolution } ou 'annule'. */
+async function fusionAvecChoix(cloud){
+  const plan = await planFusion(cloud);
+  let resolution = 'local';
+  if(plan.conflicts.length){
+    resolution = await askMergeConflict(cloud, plan);
+    if(resolution === 'cancel') return 'annule';
+  }
+  await appliquerFusion(cloud, plan, resolution);
+  return { plan, resolution };
+}
+function resumeFusion(cloud, r){
+  const who = '« ' + (cloud.deviceName || 'un autre appareil') + ' »';
+  const recu = r.plan.takeCloud, gardes = r.plan.keepLocal + (r.resolution === 'local' ? r.plan.conflicts.length : 0);
+  return 'Fusion avec la sauvegarde de ' + who + ' : ' + recu + ' élément' + (recu > 1 ? 's' : '') + ' reçu' + (recu > 1 ? 's' : '') + ', ' + gardes + ' de vos modification' + (gardes > 1 ? 's' : '') + ' conservée' + (gardes > 1 ? 's' : '') + '.';
+}
+/* ---------- Fenêtre de choix : mêmes éléments modifiés des deux côtés ---------- */
+function askMergeConflict(cloud, plan){
   return new Promise(resolve => {
     /* Si la fenêtre est fermée autrement qu'avec un bouton (clic à côté...), on considère « Annuler ». */
     const ov = document.getElementById('modal-overlay'); let done = false, obs = null;
@@ -2263,18 +2357,15 @@ function askSyncConflict(kind, cloud){
     window.__syncChoice = c => { closeModal(); finish(c); };
     if(ov && typeof MutationObserver !== 'undefined') obs = new MutationObserver(() => { if(!ov.classList.contains('show')) finish('cancel'); });
     const who = escapeHtml(cloud.deviceName || 'un autre appareil'), when = formatDateTime(cloud.savedAt);
-    const intro = kind === 'save'
-      ? `Une sauvegarde plus récente existe en ligne : faite sur <strong>${who}</strong> le <strong>${when}</strong>, après la dernière récupération de cet appareil.`
-      : `Une sauvegarde existe en ligne (faite sur <strong>${who}</strong> le <strong>${when}</strong>), mais cet appareil contient des données qui n'en viennent pas.`;
-    const warn = kind === 'save'
-      ? `Si vous la remplacez, les données de cet appareil deviennent la nouvelle sauvegarde et ce qui a été saisi sur ${who} depuis sera perdu.`
-      : 'Choisissez les données à conserver : l\'autre version sera perdue.';
+    const shown = plan.conflicts.slice(0, 8).map(c => '• ' + escapeHtml(c.label)).join('<br>');
+    const more = plan.conflicts.length > 8 ? '<br>… et ' + (plan.conflicts.length - 8) + ' autre(s)' : '';
     openModal(`
-      <div class="modal-header"><h2>⚠ Sauvegarde en conflit</h2><button class="modal-close" onclick="__syncChoice('cancel')">✕</button></div>
-      <div class="hint" style="margin-bottom:10px;">${intro}</div>
-      <div class="hint" style="margin-bottom:16px;">${warn}</div>
-      <button class="btn-primary" style="width:100%;" onclick="__syncChoice('cloud')">⬇ Récupérer la sauvegarde de ${who}<br><span style="font-weight:400; font-size:11.5px;">(remplace les données de cet appareil)</span></button>
-      <button class="btn-secondary" style="width:100%; margin-top:10px;" onclick="__syncChoice('local')">${kind === 'save' ? '💾 Remplacer la sauvegarde par les données de cet appareil' : '💾 Garder les données de cet appareil'}</button>
+      <div class="modal-header"><h2>⚠ Mêmes éléments modifiés des deux côtés</h2><button class="modal-close" onclick="__syncChoice('cancel')">✕</button></div>
+      <div class="hint" style="margin-bottom:10px;">Cet appareil et <strong>${who}</strong> (sauvegarde du <strong>${when}</strong>) ont tous deux modifié :</div>
+      <div style="margin-bottom:12px; font-size:13.5px; line-height:1.5;">${shown}${more}</div>
+      <div class="hint" style="margin-bottom:16px;">Tout le reste est combiné automatiquement. Pour ces éléments, quelle version voulez-vous garder ? L'autre sera perdue.</div>
+      <button class="btn-primary" style="width:100%;" onclick="__syncChoice('local')">📱 Garder ma version de ces éléments</button>
+      <button class="btn-secondary" style="width:100%; margin-top:10px;" onclick="__syncChoice('cloud')">⬇ Garder la version de ${who}</button>
       <button class="btn-secondary" style="width:100%; margin-top:10px;" onclick="__syncChoice('cancel')">Annuler</button>`);
     if(obs && ov) obs.observe(ov, { attributes: true, attributeFilter: ['class'] });
   });
@@ -2297,13 +2388,16 @@ async function sauvegarderMaintenant(){
   try{
     const st = await ensureDevice();
     const cloud = await getCloudMeta();
+    let fusionMsg = '';
     if(cloud && cloud.saveId !== st.baseSaveId){
-      const choice = await askSyncConflict('save', cloud);
-      if(choice === 'cloud'){ await restoreFromCloud(cloud); setSyncStatus('ok'); showSyncToast('Sauvegarde de « ' + (cloud.deviceName || 'un autre appareil') + ' » récupérée.'); return; }
-      if(choice !== 'local'){ setSyncStatus('idle'); return; }
+      /* Une sauvegarde plus récente existe (ex. l'autre coach) : on combine, sans rien écraser. */
+      const r = await fusionAvecChoix(cloud);
+      if(r === 'annule'){ setSyncStatus('idle'); return; }
+      fusionMsg = resumeFusion(cloud, r);
     }
     await envoyerVersCloud(cloud);
     setSyncStatus('ok');
+    if(fusionMsg) showSyncToast(fusionMsg + ' Tout est sauvegardé.');
   }catch(e){
     console.error('Sauvegarde impossible', e); setSyncStatus('error');
     alert(e && e.message === 'CONFLIT_SAUVEGARDE'
@@ -2340,21 +2434,18 @@ async function verifierSauvegardeAuDemarrage(){
     showSyncToast('Données mises à jour : sauvegarde de « ' + (cloud.deviceName || 'un autre appareil') + ' » du ' + formatDateTime(cloud.savedAt) + '.');
     return;
   }
-  const choice = await askSyncConflict('open', cloud);
-  if(choice === 'cloud'){
-    await restoreFromCloud(cloud);
-    showSyncToast('Données mises à jour depuis la sauvegarde de « ' + (cloud.deviceName || 'un autre appareil') + ' ».');
-  }else if(choice === 'local'){
-    st.baseSaveId = cloud.saveId; st.dirty = true; await saveSyncState(); updateSyncUI();
-    showSyncToast('Données de cet appareil conservées. Appuyez sur « Sauvegarder » pour les envoyer.');
-  }
+  /* Cet appareil a des modifications non sauvegardées (ou n'a jamais été relié au compte) alors qu'une sauvegarde
+     plus récente existe : on combine les deux. Rien n'est envoyé tant que vous n'appuyez pas sur « Sauvegarder ». */
+  const r = await fusionAvecChoix(cloud);
+  if(r === 'annule') return;
+  showSyncToast(resumeFusion(cloud, r) + (st.dirty ? ' Appuyez sur « Sauvegarder » pour envoyer le tout.' : ''));
 }
 async function onFirebaseAuthChange(user){
   fbUser = user;
   updateAccountUI();
   const st = await getSyncState();
   if(!user){ lastCloudMeta = null; setSyncStatus('idle'); return; }
-  if(st.uid && st.uid !== user.uid){ st.baseSaveId = null; st.dirty = false; }
+  if(st.uid && st.uid !== user.uid){ st.baseSaveId = null; st.baseManifest = null; st.dirty = false; }
   st.uid = user.uid; await saveSyncState();
   setSyncStatus('busy');
   try{ await ensureDevice(); await verifierSauvegardeAuDemarrage(); setSyncStatus('idle'); }
@@ -2416,7 +2507,7 @@ async function openCompteModal(){
   }else{
     openModal(`
       <div class="modal-header"><h2>🔐 Mon compte</h2><button class="modal-close" onclick="closeModal()">✕</button></div>
-      <div class="hint" style="margin-bottom:14px;">Connectez-vous pour sauvegarder vos données en ligne et les retrouver sur vos autres appareils. Rien n'est envoyé automatiquement : c'est vous qui choisissez le moment avec le bouton « 💾 Sauvegarder ». Chaque sauvegarde mémorise l'appareil et l'heure. Si une sauvegarde existe déjà sur ce compte, l'application vous demande quoi conserver avant de remplacer quoi que ce soit.</div>
+      <div class="hint" style="margin-bottom:14px;">Connectez-vous pour sauvegarder vos données en ligne et les retrouver sur vos autres appareils. Rien n'est envoyé automatiquement : c'est vous qui choisissez le moment avec le bouton « 💾 Sauvegarder ». Chaque sauvegarde mémorise l'appareil et l'heure. Si plusieurs appareils ont modifié des éléments différents (par exemple deux coachs qui évaluent deux matchs en même temps), leurs modifications sont fusionnées automatiquement : l'application ne vous demande de choisir que si les mêmes éléments ont été modifiés des deux côtés.</div>
       <div class="form-grid">
         <div><label>Email</label><input type="email" id="compte-email" placeholder="vous@exemple.com"></div>
         <div><label>Mot de passe</label><input type="password" id="compte-password" placeholder="6 caractères minimum"></div>
@@ -8246,6 +8337,159 @@ async function setMatchJerseyNumber(jid, value){
   await saveMatchField(m.id, 'numeros', m.numeros);
   renderMatchViewerBody(m);
 }
+/* ---------- Envoi du match vers le site d'observation ----------
+   Le bouton « Observation » ouvre le site avec, après le « # » de l'adresse (jamais envoyé à un serveur), les infos du
+   match : équipe (A/B), adversaire, date, score s'il est saisi, et la liste des joueurs convoqués (titulaires d'abord,
+   puis remplaçants) avec leur numéro de maillot pour CE match et un repère « gardien ». */
+const OBSERVATION_URL = 'https://dbcoaching1985.github.io/obsmatch/';
+function observationEncode(obj){
+  const bytes = new TextEncoder().encode(JSON.stringify(obj));
+  let bin = '';
+  for(let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+  return btoa(bin).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
+}
+function observationPayload(m, effectif){
+  const conv = m.convocation || [], positions = m.positions || {};
+  const isTitulaire = jid => positions[jid] && positions[jid].bench === false && (typeof positions[jid].x === 'number' || positions[jid].zone);
+  const isGk = jid => { const j = effectif.find(p => p.id === jid); return (positions[jid] && positions[jid].zone === 'gk') || !!(j && /gardien/i.test(j.poste || '')); };
+  const build = jid => {
+    const j = effectif.find(p => p.id === jid);
+    const num = matchJerseyNumberFor(m, effectif, jid);
+    return { id: jid, num: (num === '—' || num == null) ? '' : String(num), nom: j ? j.nom : '', gk: isGk(jid) };
+  };
+  const titulaires = conv.filter(isTitulaire), remplacants = conv.filter(jid => !isTitulaire(jid));
+  titulaires.sort((a, b) => (isGk(b) ? 1 : 0) - (isGk(a) ? 1 : 0)); /* gardien en premier */
+  const out = { v: 1, source: 'tactileague', matchId: m.id, adversaire: m.adversaire || '', joueurs: titulaires.concat(remplacants).map(build) };
+  if(m.equipe) out.equipe = equipeLabel(m.equipe);
+  const d = String(m.date || '').slice(0, 10);
+  if(/^\d{4}-\d{2}-\d{2}$/.test(d)) out.date = d;
+  const st = m.stats || {};
+  if(Number.isInteger(st.scoreNous) && Number.isInteger(st.scoreAdv)) out.score = [st.scoreNous, st.scoreAdv];
+  return out;
+}
+/* Appelée au clic sur le lien « Observation » : renseigne l'adresse juste avant l'ouverture du nouvel onglet. */
+function observationUrlForCurrentMatch(){
+  const m = window.__currentMatch;
+  if(!m) return OBSERVATION_URL;
+  try{ return OBSERVATION_URL + '#tactileague=' + observationEncode(observationPayload(m, window.__currentMatchEffectif || [])); }
+  catch(e){ console.error('Préparation du match pour l\'observation impossible', e); return OBSERVATION_URL; }
+}
+/* ---------- Rapport d'observation (reçu du site d'observation) ----------
+   Le site d'observation (bouton « Envoyer à Tactileague ») rouvre Tactileague avec  #obs=<données>.
+   Le rapport est rangé dans le match (m.observation) : score, durée, observateur, notes, comportements collectifs
+   (+ / −) et joueur par joueur. Il est enregistré avec le match (sauvegarde, export). */
+const OBS_COUNT = ['But','Passes décisives','But pris']; /* critères qui ne se comptent qu'en « + » */
+function observationDecode(str){
+  const b = str.replace(/-/g,'+').replace(/_/g,'/');
+  const bin = atob(b + '='.repeat((4 - b.length % 4) % 4));
+  return JSON.parse(new TextDecoder().decode(Uint8Array.from(bin, c => c.charCodeAt(0))));
+}
+function construireObservation(d){
+  const str = (v, max) => String(v == null ? '' : v).slice(0, max);
+  const nb = n => (Number.isInteger(n) && n >= 0 && n < 100000) ? n : 0;
+  const rows = arr => (Array.isArray(arr) ? arr : []).slice(0, 40).map(r => ({ nom: str(r && r[0], 80), p: nb(r && r[1]), m: nb(r && r[2]) }));
+  const col = (d.collectif && typeof d.collectif === 'object') ? d.collectif : {};
+  return {
+    v: 1, recu: new Date().toISOString(),
+    observateur: str(d.observateur, 60), duree: str(d.duree, 8), equipe: str(d.equipe, 60), adversaire: str(d.adversaire, 60), date: /^\d{4}-\d{2}-\d{2}$/.test(d.date || '') ? d.date : '',
+    score: (Array.isArray(d.score) && d.score.length === 2 && d.score.every(n => Number.isInteger(n) && n >= 0 && n < 100)) ? [d.score[0], d.score[1]] : null,
+    notes: str(d.notes, 3000),
+    collectif: Object.keys(col).slice(0, 10).map(ph => ({ phase: str(ph, 60), criteres: rows(col[ph]) })),
+    joueurs: (Array.isArray(d.joueurs) ? d.joueurs : []).slice(0, 60).map(j => ({ tid: str(j && j.tid, 40), num: str(j && j.num, 4), nom: str(j && j.nom, 80), gk: !!(j && j.gk), criteres: rows(j && j.c) }))
+  };
+}
+async function importObservationFromHash(){
+  const mm = /^#obs=([A-Za-z0-9_-]+)$/.exec(location.hash || '');
+  if(!mm) return;
+  try{ history.replaceState(null, '', location.pathname + location.search); }catch(e){} /* efface les données de l'adresse */
+  let d;
+  try{ d = observationDecode(mm[1]); }catch(e){ d = null; }
+  if(!d || d.v !== 1){ alert("Le rapport reçu du site d'observation est illisible. Renvoyez-le depuis le site (bouton « Envoyer à Tactileague »)."); return; }
+  const matchs = await loadData('match');
+  if(d.matchId && matchs.some(x => x.id === d.matchId)){ await attacherObservation(d.matchId, d); return; }
+  choisirMatchPourObservation(d, matchs);
+}
+async function attacherObservation(matchId, d){
+  const data = await loadData('match'); const m = data.find(x => x.id === matchId); if(!m) return;
+  if(m.observation && !confirm('Ce match a déjà un rapport d\'observation (reçu le ' + formatDateTime(m.observation.recu) + '). Le remplacer par le nouveau ?')) return;
+  m.observation = construireObservation(d);
+  await saveData('match', data);
+  if(typeof switchMainTab === 'function') switchMainTab('match');
+  await openMatchViewer(matchId);
+  ouvrirRapportObservation(matchId);
+}
+/* Rapport reçu sans match identifié (ex. site ouvert directement) : on demande à quel match le rattacher. */
+function choisirMatchPourObservation(d, matchs){
+  window.__obsEnAttente = d;
+  const tri = matchs.slice().sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
+  const suggere = tri.find(x => d.date && x.date === d.date) || tri.find(x => d.adversaire && x.adversaire && x.adversaire.toLowerCase() === String(d.adversaire).toLowerCase());
+  openModal(`
+    <div class="modal-header"><h2>📋 Rapport d'observation reçu</h2><button class="modal-close" onclick="closeModal()">✕</button></div>
+    <div class="hint" style="margin-bottom:12px;">À quel match voulez-vous rattacher ce rapport${d.adversaire ? ' (observation contre <strong>' + escapeHtml(String(d.adversaire)) + '</strong>' + (d.date ? ', ' + escapeHtml(String(d.date)) : '') + ')' : ''} ?</div>
+    ${tri.length ? tri.map(x => `<button type="button" class="btn-secondary" style="width:100%; margin-bottom:8px; text-align:left;${suggere && suggere.id === x.id ? ' border-style:solid; border-color:#0a84ff;' : ''}" onclick="closeModal(); attacherObservation('${x.id}', window.__obsEnAttente)">${escapeHtml(x.date ? formatDate(x.date) : 'Sans date')} · ${escapeHtml(x.adversaire || 'Match')}${x.equipe ? ' · ' + equipeLabel(x.equipe) : ''}${suggere && suggere.id === x.id ? ' — suggéré' : ''}${x.observation ? ' (a déjà un rapport)' : ''}</button>`).join('') : '<div class="empty-hint">Aucun match enregistré : créez d\'abord le match dans l\'onglet Match.</div>'}
+    <button class="btn-secondary" style="width:100%; margin-top:6px;" onclick="closeModal()">Annuler</button>`);
+}
+function obsStats(p, m){
+  const t = p + m;
+  return { total: t, reussite: t ? Math.round(p * 100 / t) + ' %' : '–', erreur: t ? (100 - Math.round(p * 100 / t)) + ' %' : '–', taux: t ? Math.round(p * 100 / t) : null };
+}
+function obsBlockHtml(titre, criteres, joueur){
+  let P = 0, M = 0;
+  const lignes = criteres.map(c => {
+    if(joueur && OBS_COUNT.includes(c.nom)) return `<tr><td>${escapeHtml(c.nom)}</td><td></td><td></td><td class="b">${c.p}</td><td></td><td></td></tr>`;
+    P += c.p; M += c.m;
+    const s = obsStats(c.p, c.m);
+    return `<tr><td>${escapeHtml(c.nom)}</td><td>${c.p}</td><td>${c.m}</td><td class="b">${s.total}</td><td class="${s.taux == null ? '' : (s.taux > 50 ? 'g' : 'r')}">${s.reussite}</td><td class="${s.taux == null ? '' : (s.taux > 50 ? 'g' : 'r')}">${s.erreur}</td></tr>`;
+  }).join('');
+  const tot = obsStats(P, M);
+  const html = `
+    <div class="obs-block-title">${titre}</div>
+    <div class="obs-table-wrap"><table class="obs-table"><tr><th>Critère</th><th>+</th><th>−</th><th>Total</th><th>Réussite</th><th>Erreur</th></tr>${lignes}
+      <tr class="tot"><td>Total évalué</td><td>${P}</td><td>${M}</td><td>${tot.total}</td><td>${tot.reussite}</td><td>${tot.erreur}</td></tr></table></div>`;
+  return { P, M, html };
+}
+function ouvrirRapportObservation(matchId){
+  const m = (window.__currentMatch && window.__currentMatch.id === matchId) ? window.__currentMatch : null;
+  const finish = mm => {
+    const o = mm && mm.observation;
+    if(!o){ alert("Aucun rapport d'observation reçu pour ce match.\nUtilisez « 👁️ Observation », observez le match, puis appuyez sur « Envoyer à Tactileague » à la fin."); return; }
+    const colBlocks = (o.collectif || []).map(b => obsBlockHtml(escapeHtml(b.phase), b.criteres, false));
+    const joueurBlocks = (o.joueurs || []).map(j => obsBlockHtml('N° ' + escapeHtml(j.num) + ' ' + escapeHtml(j.nom) + (j.gk ? ' (gardien)' : ''), j.criteres, true));
+    const sum = (arr, k) => arr.reduce((n, b) => n + b[k], 0);
+    const tp = sum(colBlocks, 'P'), tm = sum(colBlocks, 'M'), pp = sum(joueurBlocks, 'P'), pm = sum(joueurBlocks, 'M');
+    const bilan = (label, p, mi) => { const s = obsStats(p, mi); return `<tr><td>${label}</td><td>${p}</td><td>${mi}</td><td class="b">${s.total}</td><td class="${s.taux == null ? '' : (s.taux > 50 ? 'g' : 'r')}">${s.reussite}</td><td class="${s.taux == null ? '' : (s.taux > 50 ? 'g' : 'r')}">${s.erreur}</td></tr>`; };
+    const count = label => (o.joueurs || []).reduce((n, j) => n + (j.gk === (label === 'But pris') ? ((j.criteres.find(c => c.nom === label) || { p: 0 }).p) : 0), 0);
+    const score = o.score ? `${escapeHtml(o.equipe || 'Notre équipe')} <strong>${o.score[0]} – ${o.score[1]}</strong> ${escapeHtml(o.adversaire || mm.adversaire || 'Adversaire')}` : escapeHtml((o.equipe || 'Notre équipe') + ' – ' + (o.adversaire || mm.adversaire || 'Adversaire'));
+    openModal(`
+      <div class="modal-header"><h2>📋 Rapport d'observation</h2><button class="modal-close" onclick="closeModal()">✕</button></div>
+      <div class="obs-head">${score}</div>
+      <div class="hint" style="margin-bottom:12px;">${o.date ? 'Date : ' + escapeHtml(formatDate(o.date)) + ' · ' : ''}Durée : ${escapeHtml(o.duree || '—')} · Observateur : ${escapeHtml(o.observateur || 'non renseigné')}<br>Reçu le ${escapeHtml(formatDateTime(o.recu))}</div>
+      <div class="obs-block-title">Bilan total</div>
+      <div class="obs-table-wrap"><table class="obs-table"><tr><th>Critère</th><th>+</th><th>−</th><th>Total</th><th>Réussite</th><th>Erreur</th></tr>
+        ${bilan('Collectif', tp, tm)}${bilan('Individuel', pp, pm)}${bilan('Ensemble des évaluations', tp + pp, tm + pm)}</table></div>
+      <div class="hint" style="margin:8px 0 14px;">Buts notés aux joueurs : ${count('But')} · Passes décisives : ${count('Passes décisives')} · Buts pris : ${count('But pris')}</div>
+      <div class="obs-section">Collectif</div>
+      ${colBlocks.length ? colBlocks.map(b => b.html).join('') : '<div class="empty-hint">Aucun comportement collectif noté.</div>'}
+      <div class="obs-section">Joueur par joueur</div>
+      ${joueurBlocks.length ? joueurBlocks.map(b => b.html).join('') : '<div class="empty-hint">Aucun joueur nommé ou évalué.</div>'}
+      <div class="obs-section">Notes</div>
+      <div class="obs-notes">${o.notes ? escapeHtml(o.notes).replace(/\n/g, '<br>') : 'Aucune note.'}</div>
+      <button class="btn-danger-outline" style="width:100%; margin-top:16px;" onclick="supprimerObservation('${mm.id}')">🗑️ Supprimer ce rapport</button>
+      <button class="btn-secondary" style="width:100%; margin-top:8px;" onclick="closeModal()">Fermer</button>`);
+  };
+  if(m){ finish(m); return; }
+  loadData('match').then(data => finish(data.find(x => x.id === matchId)));
+}
+async function supprimerObservation(matchId){
+  if(!confirm('Supprimer le rapport d\'observation de ce match ? Cette action est irréversible.')) return;
+  const data = await loadData('match'); const m = data.find(x => x.id === matchId); if(!m) return;
+  delete m.observation;
+  await saveData('match', data);
+  if(window.__currentMatch && window.__currentMatch.id === matchId){ delete window.__currentMatch.observation; renderMatchViewerBody(window.__currentMatch); }
+  closeModal();
+}
+window.addEventListener('hashchange', importObservationFromHash);
+
 function renderMatchViewerBody(m){
   const convocation = m.convocation || [];
   const positions = m.positions || {};
@@ -8315,9 +8559,11 @@ function renderMatchViewerBody(m){
       <div class="mv-score-team"><span class="mv-score-team-name">${escapeHtml(m.adversaire || 'Adversaire')}</span></div>
     </div>
 
-    <div style="display:flex; gap:10px; margin-bottom:14px; align-items:stretch;">
-      <button class="btn-ai" style="flex:1; white-space:nowrap;" onclick="ouvrirSuiviDirect('${m.id}')">⏱️ Suivi en direct${m.live && m.live.termine ? ' (terminé)' : ''}</button>
-      <button class="btn-secondary" style="flex:0 0 auto; width:auto; padding:0 18px; white-space:nowrap;" onclick="ouvrirChoixCouleurMaillot('${m.id}')" title="Couleur du maillot">⚙️ Paramètres</button>
+    <div style="display:grid; grid-template-columns:1fr auto; gap:10px; margin-bottom:14px; align-items:stretch;">
+      <button class="btn-ai" style="white-space:nowrap; min-width:0;" onclick="ouvrirSuiviDirect('${m.id}')">⏱️ Suivi en direct${m.live && m.live.termine ? ' (terminé)' : ''}</button>
+      <button class="btn-secondary" style="width:auto; padding:0 18px; white-space:nowrap;" onclick="ouvrirChoixCouleurMaillot('${m.id}')" title="Couleur du maillot">⚙️ Paramètres</button>
+      <a class="btn-ai" style="grid-column:1 / -1; white-space:nowrap; text-decoration:none; box-sizing:border-box;" href="https://dbcoaching1985.github.io/obsmatch/" target="_blank" rel="noopener noreferrer" onclick="this.href = observationUrlForCurrentMatch()" title="Ouvrir le site d'observation avec les infos de ce match (adversaire, date, joueurs et numéros) dans un nouvel onglet">👁️ Observation</a>
+      <button class="btn-secondary" style="grid-column:1 / -1; white-space:nowrap;" onclick="ouvrirRapportObservation('${m.id}')" title="Voir le rapport reçu du site d'observation pour ce match">📋 Rapport d'observation${m.observation ? ' ✓' : ''}</button>
     </div>
 
     <div class="mv-columns">
@@ -10164,6 +10410,7 @@ window.addEventListener('resize', updateFmHeaderHeight);
   updateFmHeaderHeight();
   setTimeout(updateFmHeaderHeight, 300);
   initFirebase();
+  importObservationFromHash(); /* rapport renvoyé par le site d'observation (adresse …#obs=…) */
 })();
 </script>
 
