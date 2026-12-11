@@ -1129,6 +1129,12 @@
   .obs-table tr.tot td{ font-weight:800; background:#f6f6f6; }
   .obs-notes{ font-size:13.5px; line-height:1.45; padding:8px 2px; }
 
+
+  /* ---- Buts / passes de l'observation ---- */
+  .obs-bp-box{ border:1px solid rgba(0,0,0,0.18); border-radius:10px; padding:10px 12px; margin:0 0 14px; background:#fafafa; }
+  .obs-bp-title{ font-weight:800; font-size:13px; margin-bottom:6px; }
+  .obs-bp-row{ font-size:13px; padding:3px 0; } .obs-bp-row.ok{ color:#17803f; } .obs-bp-row.warn{ color:#b26a00; }
+
   /* ================  FIN THEME FM 2011  ================ */
   .psr-field{ display:flex; align-items:center; gap:6px; }
   .psr-field label{ color:rgba(255,255,255,0.55); margin:0; font-size:11.5px; }
@@ -8409,14 +8415,80 @@ async function importObservationFromHash(){
   if(d.matchId && matchs.some(x => x.id === d.matchId)){ await attacherObservation(d.matchId, d); return; }
   choisirMatchPourObservation(d, matchs);
 }
+/* ---------- Buts et passes décisives de l'observation → cases « Buts » / « Passes » de la fiche du match ----------
+   Chaque joueur du rapport porte l'identifiant (tid) qu'il avait dans Tactileague quand le match a été envoyé au site :
+   c'est ce qui permet de savoir QUEL joueur est buteur ou passeur. Si un joueur a été ajouté à la main sur le site (sans
+   identifiant), on le retrouve par son nom (comparaison sans accents ni majuscules, mots entiers, résultat unique). */
+function obsNorm(s){ return String(s == null ? '' : s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim(); }
+function obsTrouverJoueur(j, effectif, conv){
+  if(j.tid){ const e = effectif.find(p => p.id === j.tid); if(e) return e; }
+  const n = obsNorm(j.nom); if(!n) return null;
+  const exact = effectif.filter(p => obsNorm(p.nom) === n);
+  if(exact.length === 1) return exact[0];
+  if(exact.length > 1){ const c = exact.filter(p => conv.includes(p.id)); return c.length === 1 ? c[0] : null; }
+  const mots = n.split(' ');
+  const proches = effectif.filter(p => { const t = obsNorm(p.nom).split(' '); return mots.every(w => t.includes(w)); });
+  if(proches.length === 1) return proches[0];
+  const c = proches.filter(p => conv.includes(p.id)); return c.length === 1 ? c[0] : null;
+}
+function obsButsPasses(o, effectif, m){
+  const conv = (m && m.convocation) || [], lignes = [], inconnus = [];
+  (o.joueurs || []).forEach(j => {
+    const val = nom => ((j.criteres || []).find(c => c.nom === nom) || { p: 0 }).p || 0;
+    const buts = val('But'), passes = val('Passes décisives');
+    if(!buts && !passes) return;
+    const e = obsTrouverJoueur(j, effectif, conv);
+    if(e) lignes.push({ jid: e.id, nom: e.nom, buts, passes });
+    else inconnus.push({ nom: j.nom || ('N° ' + (j.num || '?')), buts, passes });
+  });
+  return { lignes, inconnus };
+}
+const obsPluriel = (n, mot) => n + ' ' + mot + (n > 1 ? 's' : '');
+function obsLibelleBP(l){ return [l.buts ? obsPluriel(l.buts, 'but') : '', l.passes ? obsPluriel(l.passes, 'passe') + ' décisive' + (l.passes > 1 ? 's' : '') : ''].filter(Boolean).join(' · '); }
+/* Écrit les buts / passes dans m.stats.joueurs (sans enregistrer). Demande confirmation si une valeur différente existe déjà. */
+function appliquerButsPassesObservation(m, o, effectif){
+  const { lignes, inconnus } = obsButsPasses(o, effectif, m);
+  m.stats = m.stats || { scoreNous: null, scoreAdv: null, joueurs: {} };
+  m.stats.joueurs = m.stats.joueurs || {};
+  const conflits = lignes.filter(l => { const st = m.stats.joueurs[l.jid] || {}; return (l.buts && st.buts > 0 && st.buts !== l.buts) || (l.passes && st.passes > 0 && st.passes !== l.passes); });
+  let remplacer = true;
+  if(conflits.length){
+    remplacer = confirm('Des buts ou passes sont déjà saisis dans la fiche du match pour : ' + conflits.map(l => l.nom).join(', ') + '.\n\nOK = les remplacer par ceux de l\'observation.\nAnnuler = garder les valeurs déjà saisies (seules les cases vides seront complétées).');
+  }
+  lignes.forEach(l => {
+    const st = (m.stats.joueurs[l.jid] = m.stats.joueurs[l.jid] || { buts: 0, passes: 0, note: 0 });
+    if(l.buts && (remplacer || !st.buts)) st.buts = l.buts;
+    if(l.passes && (remplacer || !st.passes)) st.passes = l.passes;
+  });
+  return { lignes, inconnus };
+}
+function obsResumeReport(res){
+  const parts = res.lignes.map(l => l.nom + ' (' + obsLibelleBP(l) + ')');
+  let t = parts.length ? 'Buts et passes reportés dans la fiche du match : ' + parts.join(', ') + '.' : 'Aucun but ni passe décisive noté dans l\'observation.';
+  if(res.inconnus.length) t += ' ⚠ Joueur non reconnu : ' + res.inconnus.map(l => l.nom + ' (' + obsLibelleBP(l) + ')').join(', ') + ' — à saisir à la main.';
+  return t;
+}
+/* Bouton « Reporter les buts et passes » du rapport (utile aussi pour un rapport reçu avant cette fonction). */
+async function reporterButsPassesManuel(matchId){
+  const data = await loadData('match'); const m = data.find(x => x.id === matchId); if(!m || !m.observation) return;
+  const effectif = await loadData('effectif');
+  const res = appliquerButsPassesObservation(m, m.observation, effectif);
+  await saveData('match', data);
+  await openMatchViewer(matchId);
+  ouvrirRapportObservation(matchId);
+  showSyncToast(obsResumeReport(res));
+}
 async function attacherObservation(matchId, d){
   const data = await loadData('match'); const m = data.find(x => x.id === matchId); if(!m) return;
   if(m.observation && !confirm('Ce match a déjà un rapport d\'observation (reçu le ' + formatDateTime(m.observation.recu) + '). Le remplacer par le nouveau ?')) return;
   m.observation = construireObservation(d);
+  const effectifObs = await loadData('effectif');
+  const reportObs = appliquerButsPassesObservation(m, m.observation, effectifObs); /* buts et passes → fiche du match */
   await saveData('match', data);
   if(typeof switchMainTab === 'function') switchMainTab('match');
   await openMatchViewer(matchId);
   ouvrirRapportObservation(matchId);
+  showSyncToast(obsResumeReport(reportObs));
 }
 /* Rapport reçu sans match identifié (ex. site ouvert directement) : on demande à quel match le rattacher. */
 function choisirMatchPourObservation(d, matchs){
@@ -8450,9 +8522,15 @@ function obsBlockHtml(titre, criteres, joueur){
 }
 function ouvrirRapportObservation(matchId){
   const m = (window.__currentMatch && window.__currentMatch.id === matchId) ? window.__currentMatch : null;
-  const finish = mm => {
+  const finish = async mm => {
     const o = mm && mm.observation;
     if(!o){ alert("Aucun rapport d'observation reçu pour ce match.\nUtilisez « 👁️ Observation », observez le match, puis appuyez sur « Envoyer à Tactileague » à la fin."); return; }
+    const bp = obsButsPasses(o, await loadData('effectif'), mm);
+    const bpHtml = (bp.lignes.length || bp.inconnus.length)
+      ? bp.lignes.map(l => { const st = ((mm.stats || {}).joueurs || {})[l.jid] || {}; const okk = (!l.buts || st.buts === l.buts) && (!l.passes || st.passes === l.passes);
+          return `<div class="obs-bp-row ${okk ? 'ok' : 'warn'}">${okk ? '✓' : '⚠'} <strong>${escapeHtml(l.nom)}</strong> : ${escapeHtml(obsLibelleBP(l))}${okk ? '' : ' <em>(la fiche indique ' + (st.buts || 0) + ' but' + ((st.buts || 0) > 1 ? 's' : '') + ', ' + (st.passes || 0) + ' passe' + ((st.passes || 0) > 1 ? 's' : '') + ')</em>'}</div>`; }).join('')
+        + bp.inconnus.map(l => `<div class="obs-bp-row warn">⚠ <strong>${escapeHtml(l.nom)}</strong> : ${escapeHtml(obsLibelleBP(l))} <em>(joueur non reconnu : à saisir à la main)</em></div>`).join('')
+      : '<div class="empty-hint">Aucun but ni passe décisive noté dans l\'observation.</div>';
     const colBlocks = (o.collectif || []).map(b => obsBlockHtml(escapeHtml(b.phase), b.criteres, false));
     const joueurBlocks = (o.joueurs || []).map(j => obsBlockHtml('N° ' + escapeHtml(j.num) + ' ' + escapeHtml(j.nom) + (j.gk ? ' (gardien)' : ''), j.criteres, true));
     const sum = (arr, k) => arr.reduce((n, b) => n + b[k], 0);
@@ -8467,7 +8545,9 @@ function ouvrirRapportObservation(matchId){
       <div class="obs-block-title">Bilan total</div>
       <div class="obs-table-wrap"><table class="obs-table"><tr><th>Critère</th><th>+</th><th>−</th><th>Total</th><th>Réussite</th><th>Erreur</th></tr>
         ${bilan('Collectif', tp, tm)}${bilan('Individuel', pp, pm)}${bilan('Ensemble des évaluations', tp + pp, tm + pm)}</table></div>
-      <div class="hint" style="margin:8px 0 14px;">Buts notés aux joueurs : ${count('But')} · Passes décisives : ${count('Passes décisives')} · Buts pris : ${count('But pris')}</div>
+      <div class="hint" style="margin:8px 0 10px;">Buts notés aux joueurs : ${count('But')} · Passes décisives : ${count('Passes décisives')} · Buts pris : ${count('But pris')}</div>
+      <div class="obs-bp-box"><div class="obs-bp-title">⚽ Buteurs et passeurs → fiche du match</div>${bpHtml}
+        <button type="button" class="btn-secondary" style="width:100%; margin-top:8px;" onclick="closeModal(); reporterButsPassesManuel('${mm.id}')">↻ Reporter les buts et passes dans la fiche du match</button></div>
       <div class="obs-section">Collectif</div>
       ${colBlocks.length ? colBlocks.map(b => b.html).join('') : '<div class="empty-hint">Aucun comportement collectif noté.</div>'}
       <div class="obs-section">Joueur par joueur</div>
