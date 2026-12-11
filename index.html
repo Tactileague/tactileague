@@ -1135,6 +1135,38 @@
   .obs-bp-title{ font-weight:800; font-size:13px; margin-bottom:6px; }
   .obs-bp-row{ font-size:13px; padding:3px 0; } .obs-bp-row.ok{ color:#17803f; } .obs-bp-row.warn{ color:#b26a00; }
 
+
+
+  /* ---- Data perf : rendu tableur ---- */
+  .xl{ border:1px solid #b7b7b7; background:#fff; color:#111; border-radius:4px; overflow:hidden; margin:8px 0; font-family:Calibri,'Segoe UI',Arial,sans-serif; }
+  .xl-bar{ display:flex; align-items:center; gap:8px; background:#f3f3f3; border-bottom:1px solid #c6c6c6; padding:4px 8px; font-size:12px; }
+  .xl-name{ background:#fff; border:1px solid #c6c6c6; min-width:46px; text-align:center; padding:2px 6px; font-weight:700; }
+  .xl-fx{ font-style:italic; color:#217346; font-weight:700; }
+  .xl-formula{ flex:1; background:#fff; border:1px solid #c6c6c6; padding:2px 8px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .xl-scroll{ overflow:auto; max-height:62vh; }
+  table.xl-grid{ border-collapse:collapse; font-size:12.5px; width:max-content; min-width:100%; }
+  table.xl-grid th, table.xl-grid td{ border:1px solid #d4d4d4; padding:3px 8px; white-space:nowrap; text-align:right; height:22px; }
+  table.xl-grid thead th{ position:sticky; top:0; z-index:2; background:#e6e6e6; color:#444; font-weight:600; text-align:center; }
+  table.xl-grid th.xl-rn, table.xl-grid td.xl-rn{ position:sticky; left:0; z-index:1; background:#e6e6e6; color:#444; text-align:center; width:34px; min-width:34px; font-weight:600; }
+  table.xl-grid thead th.xl-rn{ z-index:3; }
+  table.xl-grid tr.xl-h td{ background:#d9e7dd; font-weight:700; text-align:center; color:#14532d; }
+  table.xl-grid tr.xl-h td:first-of-type + td, table.xl-grid td.xl-t{ text-align:left; }
+  table.xl-grid td.xl-t{ background:#fff; min-width:190px; }
+  table.xl-grid tr.xl-h td.xl-t{ background:#d9e7dd; }
+  table.xl-grid tr.xl-sum td{ background:#f1f8f3; font-weight:700; }
+  table.xl-grid td.g{ color:#17803f; font-weight:700; } table.xl-grid td.r{ color:#c81e1e; font-weight:700; }
+  table.xl-grid td.xl-c{ text-align:center; }
+  table.xl-grid tbody tr:hover td:not(.xl-rn){ background:#fffbe0; }
+  table.xl-grid td.xl-sel{ outline:2px solid #217346; outline-offset:-2px; }
+  .xl-sheets{ display:flex; gap:2px; overflow-x:auto; background:#f3f3f3; border-top:1px solid #c6c6c6; padding:4px 6px 0; }
+  .xl-sheet{ border:1px solid #c6c6c6; border-top:none; background:#e8e8e8; color:#333; padding:5px 12px; font-size:12px; cursor:pointer; white-space:nowrap; border-radius:0 0 6px 6px; }
+  .xl-sheet.active{ background:#fff; color:#217346; font-weight:700; box-shadow:inset 0 -3px 0 #217346; }
+
+  /* ---- Data perf ---- */
+  .dp-player{ border:1px solid rgba(0,0,0,0.15); border-radius:10px; margin:8px 0; padding:8px 12px; background:#fff; }
+  .dp-player summary{ cursor:pointer; font-size:14px; }
+  .dp-player .g{ color:#17803f; font-weight:700; } .dp-player .r{ color:#c81e1e; font-weight:700; }
+
   /* ================  FIN THEME FM 2011  ================ */
   .psr-field{ display:flex; align-items:center; gap:6px; }
   .psr-field label{ color:rgba(255,255,255,0.55); margin:0; font-size:11.5px; }
@@ -9815,7 +9847,7 @@ function renderAll(){ renderEffectif(); renderAgenda(); renderSeances(); renderM
    ========================================================= */
 const FM_SUBTABS = {
   accueil: [],
-  effectif: [ { key:'liste', label:'Liste des joueurs' }, { key:'stats', label:'Statistiques' }, { key:'rapports', label:'Rapports' }, { key:'rapport-equipe', label:"Rapport d'équipe" }, { key:'sante', label:'Santé et blessures' } ],
+  effectif: [ { key:'liste', label:'Liste des joueurs' }, { key:'stats', label:'Statistiques' }, { key:'rapports', label:'Rapports' }, { key:'rapport-equipe', label:"Rapport d'équipe" }, { key:'dataperf', label:'Data perf' }, { key:'sante', label:'Santé et blessures' } ],
   agenda: [ { key:'calendrier', label:'Calendrier' }, { key:'evenements', label:'Événements' } ],
   seances: [ { key:'toutes', label:'Toutes les séances' }, { key:'ajouter', label:'Ajouter une séance' }, { key:'banque', label:"Banque d'exercices" } ],
   match: [ { key:'tous', label:'Tous les matchs' }, { key:'ajouter', label:'Ajouter un match' } ]
@@ -9850,6 +9882,7 @@ function applyEffectifSubtab(){
   if(fmActiveSub.effectif === 'stats') renderEffectifStatsTable();
   else if(fmActiveSub.effectif === 'rapports') renderEffectifRapports();
   else if(fmActiveSub.effectif === 'rapport-equipe') renderRapportEquipe();
+  else if(fmActiveSub.effectif === 'dataperf') renderDataPerf();
   else if(fmActiveSub.effectif === 'sante') renderEffectifSante();
   else renderEffectif();
 }
@@ -10021,6 +10054,151 @@ async function renderEffectifRapports(){
    Les moyennes T.I.P.S, acquisition, assiduité et note/20 n'incluent que les joueurs qui ont au
    moins une donnée pour ce critère précis, pour ne pas tirer la moyenne vers 0 avec des joueurs
    simplement pas encore évalués. */
+/* ---------- Data perf : performances des observations centralisées ----------
+   Tout est recalculé à chaque affichage à partir des rapports d'observation enregistrés dans les matchs (match.observation) :
+   chaque nouveau rapport met donc à jour les moyennes automatiquement, et supprimer un rapport le retire des moyennes.
+   Moyenne d'un comportement = moyenne des taux de réussite (« + » ÷ (« + » + « − »)) de chaque observation où il a été noté :
+   chaque match compte pareil, quel que soit le nombre d'appuis. Un comportement absent d'un rapport = pas de donnée (≠ 0 %). */
+let dataPerfFiltre = 'all';
+function setDataPerfFiltre(v){ dataPerfFiltre = v; renderDataPerf(); }
+const DP_COUNT = ['But', 'Passes décisives', 'But pris'];
+function dpRate(p, m){ const t = p + m; return t > 0 ? p * 100 / t : null; }
+const dpFmt = (x, d) => x == null ? '–' : x.toFixed(d == null ? 0 : d).replace('.', ',');
+const dpCls = r => r == null ? '' : (r > 50 ? 'g' : 'r');
+/* entries : [{p, m}] dans l'ordre chronologique → statistiques d'un comportement */
+function dpStats(entries){
+  const rates = entries.map(e => dpRate(e.p, e.m)).filter(r => r != null);
+  const P = entries.reduce((n, e) => n + e.p, 0), M = entries.reduce((n, e) => n + e.m, 0);
+  const mean = rates.length ? rates.reduce((a, b) => a + b, 0) / rates.length : null;
+  const last = rates.length ? rates[rates.length - 1] : null;
+  let delta = null;
+  if(rates.length >= 2){ const prev = rates.slice(0, -1); delta = last - prev.reduce((a, b) => a + b, 0) / prev.length; }
+  return { n: rates.length, P, M, mean, last, delta };
+}
+function dpDeltaCell(d){
+  if(d == null) return '<td>–</td>';
+  const r = Math.round(d * 10) / 10;
+  if(r === 0) return '<td>= 0 pt</td>';
+  return `<td class="${r > 0 ? 'g' : 'r'}">${r > 0 ? '▲ +' : '▼ −'}${dpFmt(Math.abs(r), 1)} pt${Math.abs(r) >= 2 ? 's' : ''}</td>`;
+}
+function dpRowHtml(nom, st){
+  return `<tr><td>${escapeHtml(nom)}</td><td>${st.n}</td><td>${st.P}</td><td>${st.M}</td><td class="${dpCls(st.mean)} b">${st.mean == null ? '–' : dpFmt(st.mean) + ' %'}</td><td class="${dpCls(st.last)}">${st.last == null ? '–' : dpFmt(st.last) + ' %'}</td>${dpDeltaCell(st.delta)}</tr>`;
+}
+const DP_HEAD = '<tr><th>Critère</th><th>Obs.</th><th>+</th><th>−</th><th>Réussite moyenne</th><th>Dernière obs.</th><th>Évolution</th></tr>';
+let dataPerfSheet = 'synthese';
+function setDataPerfSheet(v){ dataPerfSheet = v; renderDataPerf(); }
+function dpColName(i){ let n = ''; i++; while(i > 0){ const r = (i - 1) % 26; n = String.fromCharCode(65 + r) + n; i = Math.floor((i - 1) / 26); } return n; }
+function dpSelect(td, txt){
+  document.querySelectorAll('.xl-sel').forEach(x => x.classList.remove('xl-sel')); td.classList.add('xl-sel');
+  const cell = td.dataset.ref || '', f = document.getElementById('xl-formula'), n = document.getElementById('xl-name');
+  if(n) n.textContent = cell; if(f) f.textContent = td.dataset.f || td.textContent;
+}
+/* Construit une grille : cols = en-têtes, rows = [{cells:[{v, cls, f}], head, sum}] */
+function dpGrid(cols, rows){
+  const th = '<th class="xl-rn"></th>' + cols.map((c, i) => `<th>${dpColName(i)}</th>`).join('');
+  const body = [`<tr class="xl-h"><td class="xl-rn">1</td>${cols.map((c, i) => `<td class="${i === 0 ? 'xl-t' : ''}" data-ref="${dpColName(i)}1" onclick="dpSelect(this)">${escapeHtml(c)}</td>`).join('')}</tr>`];
+  rows.forEach((r, ri) => {
+    const n = ri + 2;
+    body.push(`<tr class="${r.sum ? 'xl-sum' : ''}"><td class="xl-rn">${n}</td>${r.cells.map((c, i) => {
+      const cls = [i === 0 ? 'xl-t' : '', c.cls || ''].join(' ').trim();
+      return `<td class="${cls}" data-ref="${dpColName(i)}${n}" data-f="${escapeHtml(c.f || '')}" onclick="dpSelect(this)">${c.v == null ? '' : c.v}</td>`;
+    }).join('')}</tr>`);
+  });
+  return `<div class="xl-scroll"><table class="xl-grid"><thead><tr>${th}</tr></thead><tbody>${body.join('')}</tbody></table></div>`;
+}
+const dpPct = x => x == null ? '–' : dpFmt(x) + ' %';
+function dpDeltaTxt(d){ if(d == null) return { v: '–', cls: 'xl-c' }; const r = Math.round(d * 10) / 10; if(r === 0) return { v: '= 0 pt', cls: '' }; return { v: (r > 0 ? '▲ +' : '▼ −') + dpFmt(Math.abs(r), 1) + ' pt', cls: r > 0 ? 'g' : 'r' }; }
+function dpCritCells(nom, st){
+  const d = dpDeltaTxt(st.delta);
+  return [ { v: escapeHtml(nom) }, { v: st.n }, { v: st.P }, { v: st.M }, { v: dpPct(st.mean), cls: dpCls(st.mean), f: st.n + ' obs. : moyenne des taux « + ÷ (+ + −) »' }, { v: dpPct(st.last), cls: dpCls(st.last) }, { v: d.v, cls: d.cls } ];
+}
+const DP_COLS = ['Critère', 'Obs.', '+', '−', 'Réussite moyenne', 'Dernière obs.', 'Évolution'];
+async function renderDataPerf(){
+  const list = document.getElementById('list-effectif');
+  const effectif = await loadData('effectif');
+  const tousMatchs = await loadData('match');
+  const filtre = dataPerfFiltre;
+  const avecObs = tousMatchs.filter(m => m.observation);
+  const matchs = avecObs.filter(m => filtre === 'all' || m.equipe === filtre)
+    .sort((a, b) => String(a.date || (a.observation && a.observation.date) || '').localeCompare(String(b.date || (b.observation && b.observation.date) || '')) || String((a.observation||{}).recu || '').localeCompare(String((b.observation||{}).recu || '')));
+  const nbSansEquipe = avecObs.filter(m => !m.equipe).length;
+  const nbEq = e => avecObs.filter(m => m.equipe === e).length;
+  const chip = (val, label) => `<button type="button" class="equipe-chip${filtre === val ? ' active' : ''}" onclick="setDataPerfFiltre('${val}')">${label}</button>`;
+  const entete = `
+    <div class="fm-panel"><div class="fm-panel-head"><span>Data perf — observations</span></div><div class="fm-panel-body">
+      <div class="equipe-filter">${chip('all', `Toutes les équipes (${avecObs.length})`)}${chip('A', `Équipe A (${nbEq('A')})`)}${chip('B', `Équipe B (${nbEq('B')})`)}</div>
+      <div class="hint" style="margin-top:8px;">Toutes les performances des observations sont centralisées ici et <strong>recalculées à chaque nouveau rapport</strong> : la moyenne combine les anciennes et les nouvelles observations (chaque match compte pareil). Vert au-dessus de 50 %, rouge sinon. Touchez une cellule pour voir son détail dans la barre de formule. Changez de catégorie avec les feuilles en bas du tableau.</div>
+      ${nbSansEquipe && filtre !== 'all' ? `<div class="hint" style="margin-top:6px;">⚠ ${nbSansEquipe} observation${nbSansEquipe > 1 ? 's' : ''} sur des matchs sans équipe attribuée : ${nbSansEquipe > 1 ? 'elles ne comptent' : 'elle ne compte'} que dans « Toutes les équipes ».</div>` : ''}
+    </div></div>`;
+  if(!matchs.length){
+    list.innerHTML = entete + `<div class="empty">Aucune observation${filtre !== 'all' ? ' pour l\'' + equipeLabel(filtre) : ''} pour l'instant. Dans « Voir le match », appuyez sur « 👁️ Observation », observez le match, puis sur « Envoyer à Tactileague » : les performances apparaîtront ici et se mettront à jour à chaque nouveau rapport.</div>`;
+    return;
+  }
+  /* --- Collectif : phase → critère → [{p,m}] --- */
+  const collectif = {};
+  matchs.forEach(m => (m.observation.collectif || []).forEach(b => {
+    const ph = (collectif[b.phase] = collectif[b.phase] || {});
+    (b.criteres || []).forEach(c => { (ph[c.nom] = ph[c.nom] || []).push({ p: c.p, m: c.m }); });
+  }));
+  const globalCol = matchs.map(m => { let P = 0, M = 0; (m.observation.collectif || []).forEach(b => (b.criteres || []).forEach(c => { P += c.p; M += c.m; })); return { p: P, m: M }; });
+  /* --- Individuel : joueur → critère → [{p,m}] --- */
+  const joueurs = new Map();
+  matchs.forEach(m => (m.observation.joueurs || []).forEach(j => {
+    const e = obsTrouverJoueur(j, effectif, m.convocation || []);
+    const cle = e ? e.id : 'nom:' + obsNorm(j.nom || ('n' + j.num));
+    if(!j.criteres || !j.criteres.length) return;
+    if(!joueurs.has(cle)) joueurs.set(cle, { nom: e ? e.nom : (j.nom || ('N° ' + j.num)), rattache: !!e, gk: false, obs: 0, criteres: {}, global: [] });
+    const J = joueurs.get(cle); J.obs++; if(j.gk) J.gk = true;
+    let P = 0, M = 0;
+    j.criteres.forEach(c => {
+      (J.criteres[c.nom] = J.criteres[c.nom] || []).push({ p: c.p, m: c.m });
+      if(!DP_COUNT.includes(c.nom)){ P += c.p; M += c.m; }
+    });
+    J.global.push({ p: P, m: M });
+  }));
+  const jl = [...joueurs.values()].sort((a, b) => b.obs - a.obs || a.nom.localeCompare(b.nom, 'fr'));
+  const total = (J, nom) => (J.criteres[nom] || []).reduce((n, e) => n + e.p, 0);
+  const jNom = J => escapeHtml(J.nom) + (J.rattache ? '' : ' <em>(hors effectif)</em>') + (J.gk ? ' 🧤' : '');
+
+  /* --- Feuilles (une par catégorie) --- */
+  const sheets = [];
+  sheets.push({ key: 'synthese', label: 'Synthèse collectif', html: () => {
+    const rows = [{ sum: true, cells: dpCritCells('Ensemble collectif', dpStats(globalCol)) }];
+    Object.keys(collectif).forEach(ph => {
+      const all = matchs.map(m => { let P = 0, M = 0; ((m.observation.collectif || []).filter(b => b.phase === ph)).forEach(b => (b.criteres || []).forEach(c => { P += c.p; M += c.m; })); return { p: P, m: M }; }).filter(x => x.p + x.m > 0);
+      rows.push({ cells: dpCritCells(ph, dpStats(all)) });
+    });
+    return dpGrid(DP_COLS, rows);
+  } });
+  Object.keys(collectif).forEach((ph, i) => sheets.push({ key: 'col' + i, label: ph, html: () => dpGrid(DP_COLS, Object.keys(collectif[ph]).map(nom => ({ cells: dpCritCells(nom, dpStats(collectif[ph][nom])) }))) }));
+  sheets.push({ key: 'joueurs', label: 'Joueurs — résumé', html: () => jl.length ? dpGrid(['Joueur', 'Obs.', 'Réussite moyenne', 'Dernière obs.', 'Évolution', 'Buts', 'Passes déc.'],
+    jl.map(J => { const st = dpStats(J.global), d = dpDeltaTxt(st.delta); return { cells: [ { v: jNom(J) }, { v: J.obs }, { v: dpPct(st.mean), cls: dpCls(st.mean) }, { v: dpPct(st.last), cls: dpCls(st.last) }, { v: d.v, cls: d.cls }, { v: total(J, 'But') }, { v: total(J, 'Passes décisives') } ] }; })) : '<div class="empty-hint" style="padding:14px;">Aucun joueur évalué dans ces observations.</div>' });
+  sheets.push({ key: 'detail', label: 'Joueurs — détail', html: () => {
+    if(!jl.length) return '<div class="empty-hint" style="padding:14px;">Aucun joueur évalué dans ces observations.</div>';
+    const rows = [];
+    jl.forEach(J => {
+      const st = dpStats(J.global);
+      rows.push({ sum: true, cells: dpCritCells(jNom(J) + ' — global', st).map((c, i) => i === 0 ? { v: jNom(J) + ' — global' } : c) });
+      Object.keys(J.criteres).forEach(nom => {
+        if(DP_COUNT.includes(nom)){ const t = total(J, nom); rows.push({ cells: [ { v: '&nbsp;&nbsp;' + escapeHtml(nom) }, { v: J.obs }, { v: t }, { v: '' }, { v: dpFmt(t / J.obs, 1) + ' / match' }, { v: '' }, { v: '' } ] }); }
+        else rows.push({ cells: dpCritCells(nom, dpStats(J.criteres[nom])).map((c, i) => i === 0 ? { v: '&nbsp;&nbsp;' + escapeHtml(nom) } : c) });
+      });
+    });
+    return dpGrid(DP_COLS, rows);
+  } });
+  sheets.push({ key: 'obs', label: 'Observations', html: () => dpGrid(['Date', 'Match', 'Observateur', 'Collectif', 'Individuel'], matchs.map(m => { const o = m.observation; let P = 0, M = 0; (o.collectif || []).forEach(b => (b.criteres || []).forEach(c => { P += c.p; M += c.m; }));
+    let jp = 0, jm = 0; (o.joueurs || []).forEach(j => (j.criteres || []).forEach(c => { if(!DP_COUNT.includes(c.nom)){ jp += c.p; jm += c.m; } }));
+    const rc = dpRate(P, M), ri = dpRate(jp, jm);
+    return { cells: [ { v: escapeHtml(m.date ? formatDate(m.date) : '–') }, { v: escapeHtml(m.adversaire || 'Match') + (m.equipe ? ' (' + equipeLabel(m.equipe) + ')' : '') }, { v: escapeHtml(o.observateur || '–') }, { v: dpPct(rc), cls: dpCls(rc) }, { v: dpPct(ri), cls: dpCls(ri) } ] }; })) });
+  if(!sheets.some(x => x.key === dataPerfSheet)) dataPerfSheet = 'synthese';
+  const cur = sheets.find(x => x.key === dataPerfSheet);
+  list.innerHTML = entete + `
+    <div class="xl">
+      <div class="xl-bar"><span class="xl-name" id="xl-name">A1</span><span class="xl-fx">fx</span><span class="xl-formula" id="xl-formula">${escapeHtml(cur.label)}</span></div>
+      ${cur.html()}
+      <div class="xl-sheets">${sheets.map(x => `<button type="button" class="xl-sheet${x.key === dataPerfSheet ? ' active' : ''}" onclick="setDataPerfSheet('${x.key}')">${escapeHtml(x.label)}</button>`).join('')}</div>
+    </div>`;
+}
 /* Filtre du rapport d'équipe : 'all' (toutes les équipes), 'A' ou 'B'. Les statistiques de chaque équipe
    sont calculées uniquement à partir des matchs rattachés à cette équipe (et des joueurs convoqués sur ces matchs). */
 let rapportEquipeFiltre = 'all';
