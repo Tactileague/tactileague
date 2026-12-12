@@ -1137,31 +1137,6 @@
 
 
 
-  /* ---- Data perf : rendu tableur ---- */
-  .xl{ border:1px solid #b7b7b7; background:#fff; color:#111; border-radius:4px; overflow:hidden; margin:8px 0; font-family:Calibri,'Segoe UI',Arial,sans-serif; }
-  .xl-bar{ display:flex; align-items:center; gap:8px; background:#f3f3f3; border-bottom:1px solid #c6c6c6; padding:4px 8px; font-size:12px; }
-  .xl-name{ background:#fff; border:1px solid #c6c6c6; min-width:46px; text-align:center; padding:2px 6px; font-weight:700; }
-  .xl-fx{ font-style:italic; color:#217346; font-weight:700; }
-  .xl-formula{ flex:1; background:#fff; border:1px solid #c6c6c6; padding:2px 8px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-  .xl-scroll{ overflow:auto; max-height:62vh; }
-  table.xl-grid{ border-collapse:collapse; font-size:12.5px; width:max-content; min-width:100%; }
-  table.xl-grid th, table.xl-grid td{ border:1px solid #d4d4d4; padding:3px 8px; white-space:nowrap; text-align:right; height:22px; }
-  table.xl-grid thead th{ position:sticky; top:0; z-index:2; background:#e6e6e6; color:#444; font-weight:600; text-align:center; }
-  table.xl-grid th.xl-rn, table.xl-grid td.xl-rn{ position:sticky; left:0; z-index:1; background:#e6e6e6; color:#444; text-align:center; width:34px; min-width:34px; font-weight:600; }
-  table.xl-grid thead th.xl-rn{ z-index:3; }
-  table.xl-grid tr.xl-h td{ background:#d9e7dd; font-weight:700; text-align:center; color:#14532d; }
-  table.xl-grid tr.xl-h td:first-of-type + td, table.xl-grid td.xl-t{ text-align:left; }
-  table.xl-grid td.xl-t{ background:#fff; min-width:190px; }
-  table.xl-grid tr.xl-h td.xl-t{ background:#d9e7dd; }
-  table.xl-grid tr.xl-sum td{ background:#f1f8f3; font-weight:700; }
-  table.xl-grid td.g{ color:#17803f; font-weight:700; } table.xl-grid td.r{ color:#c81e1e; font-weight:700; }
-  table.xl-grid td.xl-c{ text-align:center; }
-  table.xl-grid tbody tr:hover td:not(.xl-rn){ background:#fffbe0; }
-  table.xl-grid td.xl-sel{ outline:2px solid #217346; outline-offset:-2px; }
-  .xl-sheets{ display:flex; gap:2px; overflow-x:auto; background:#f3f3f3; border-top:1px solid #c6c6c6; padding:4px 6px 0; }
-  .xl-sheet{ border:1px solid #c6c6c6; border-top:none; background:#e8e8e8; color:#333; padding:5px 12px; font-size:12px; cursor:pointer; white-space:nowrap; border-radius:0 0 6px 6px; }
-  .xl-sheet.active{ background:#fff; color:#217346; font-weight:700; box-shadow:inset 0 -3px 0 #217346; }
-
   /* ---- Data perf ---- */
   .dp-player{ border:1px solid rgba(0,0,0,0.15); border-radius:10px; margin:8px 0; padding:8px 12px; background:#fff; }
   .dp-player summary{ cursor:pointer; font-size:14px; }
@@ -1236,8 +1211,10 @@
             <button class="btn-ghost" onclick="document.getElementById('import-file').click()">Importer</button>
             <button class="btn-ghost" onclick="partagerDonnees()">📤 Partager mes données</button>
             <button class="btn-ghost" onclick="openGeminiKeyModal()">🤖 Clé IA</button>
+            <button class="btn-ghost" onclick="ouvrirImportPdfObservation()">📄 Importer un PDF d'observation</button>
           </div>
           <input type="file" id="import-file" accept="application/json,.json" style="display:none" onchange="if(this.files[0]) importDataFromFile(this.files[0])">
+          <input type="file" id="obs-pdf-file" accept="application/pdf,.pdf" style="display:none" onchange="if(this.files[0]) importerPdfObservation(this.files[0])">
         </div>
       </div>
     </div>
@@ -2044,7 +2021,7 @@ async function saveData(key, arr){
     console.error('Erreur d’enregistrement (' + key + ')', e);
     alert("Vos modifications restent affichées mais n'ont pas pu être sauvegardées durablement (stockage plein ou bloqué). Pensez à exporter une sauvegarde JSON depuis l'accueil.");
   }
-  markLocalChange(key).catch(() => {}); /* signale « modifications non sauvegardées » (voir Sauvegarde manuelle) */
+  try{ await markLocalChange(key); }catch(e){} /* signale « modifications non sauvegardées » (voir Sauvegarde manuelle) */
   return true;
 }
 function uid(){ return Date.now().toString(36) + Math.random().toString(36).slice(2,7); }
@@ -2068,16 +2045,17 @@ const FIREBASE_CONFIG = {
 };
 const SYNC_COLLECTIONS = ['effectif','agenda','seances','match','exercicesBanque','materiel'];
 let fbAuth = null, fbDb = null, fbUser = null;
+let __startupSyncResolve; const __startupSyncDone = new Promise(r => { __startupSyncResolve = r; });
 
 function initFirebase(){
   try{
-    if(typeof firebase === 'undefined'){ console.error('SDK Firebase non chargé (pas de réseau ?)'); return; }
+    if(typeof firebase === 'undefined'){ console.error('SDK Firebase non chargé (pas de réseau ?)'); __startupSyncResolve(); return; }
     firebase.initializeApp(FIREBASE_CONFIG);
     fbAuth = firebase.auth();
     fbDb = firebase.firestore();
     fbAuth.onAuthStateChanged(onFirebaseAuthChange);
   }catch(e){
-    console.error('Initialisation Firebase impossible', e);
+    console.error('Initialisation Firebase impossible', e); __startupSyncResolve();
   }
 }
 /* ============================================================================
@@ -2482,12 +2460,13 @@ async function onFirebaseAuthChange(user){
   fbUser = user;
   updateAccountUI();
   const st = await getSyncState();
-  if(!user){ lastCloudMeta = null; setSyncStatus('idle'); return; }
+  if(!user){ lastCloudMeta = null; setSyncStatus('idle'); __startupSyncResolve(); return; }
   if(st.uid && st.uid !== user.uid){ st.baseSaveId = null; st.baseManifest = null; st.dirty = false; }
   st.uid = user.uid; await saveSyncState();
   setSyncStatus('busy');
   try{ await ensureDevice(); await verifierSauvegardeAuDemarrage(); setSyncStatus('idle'); }
   catch(e){ console.error('Vérification de la sauvegarde en ligne impossible', e); setSyncStatus('idle'); }
+  finally{ __startupSyncResolve(); }
 }
 /* ---------- Affichage des boutons / de l'info « dernière sauvegarde » ---------- */
 let syncBusyUI = false;
@@ -8436,16 +8415,133 @@ function construireObservation(d){
     joueurs: (Array.isArray(d.joueurs) ? d.joueurs : []).slice(0, 60).map(j => ({ tid: str(j && j.tid, 40), num: str(j && j.num, 4), nom: str(j && j.nom, 80), gk: !!(j && j.gk), criteres: rows(j && j.c) }))
   };
 }
+/* File d'attente locale : un rapport reçu est mis en sécurité AVANT tout traitement et n'en sort qu'une fois rattaché
+   (ou refusé par l'utilisateur). Ainsi, une fenêtre de synchronisation, une récupération de sauvegarde ou un
+   « Annuler » ne peuvent plus le faire disparaître. */
+async function obsPendingGet(){ const r = await metaGet('__obs_pending'); return Array.isArray(r) ? r : []; }
+async function obsPendingRemove(id){ const p = await obsPendingGet(); await metaSet('__obs_pending', p.filter(x => x.id !== id)); }
+let obsStartupFini = false, obsTraitementEnCours = false;
 async function importObservationFromHash(){
-  const mm = /^#obs=([A-Za-z0-9_-]+)$/.exec(location.hash || '');
-  if(!mm) return;
+  const h = location.hash || '';
+  if(!/^#obs=/i.test(h)) return;
+  let raw = h.slice(5);
+  try{ raw = decodeURIComponent(raw); }catch(e){}
+  raw = raw.split('&')[0].replace(/\s+/g, '');
   try{ history.replaceState(null, '', location.pathname + location.search); }catch(e){} /* efface les données de l'adresse */
   let d;
-  try{ d = observationDecode(mm[1]); }catch(e){ d = null; }
+  try{ d = observationDecode(raw); }catch(e){ d = null; }
   if(!d || d.v !== 1){ alert("Le rapport reçu du site d'observation est illisible. Renvoyez-le depuis le site (bouton « Envoyer à Tactileague »)."); return; }
-  const matchs = await loadData('match');
-  if(d.matchId && matchs.some(x => x.id === d.matchId)){ await attacherObservation(d.matchId, d); return; }
-  choisirMatchPourObservation(d, matchs);
+  const p = await obsPendingGet(); p.push({ id: uid(), d, at: new Date().toISOString() }); await metaSet('__obs_pending', p);
+  if(obsStartupFini) await traiterObservationsEnAttente();
+}
+async function traiterObservationsEnAttente(){
+  if(obsTraitementEnCours) return;
+  obsTraitementEnCours = true;
+  try{
+    const p = await obsPendingGet();
+    for(const it of p){
+      const matchs = await loadData('match');
+      if(it.d.matchId && matchs.some(x => x.id === it.d.matchId)){ await attacherObservation(it.d.matchId, it.d); await obsPendingRemove(it.id); }
+      else { choisirMatchPourObservation(it.d, matchs, it.id); break; } /* attend le choix de l'utilisateur ; reste en file s'il annule */
+    }
+  } finally { obsTraitementEnCours = false; }
+}
+async function obsAttacherEtPurger(matchId, pendingId){
+  const p = await obsPendingGet(); const it = p.find(x => x.id === pendingId); if(!it) return;
+  await attacherObservation(matchId, it.d); await obsPendingRemove(pendingId);
+  await traiterObservationsEnAttente();
+}
+
+/* ---------- Import d'un PDF d'observation (secours si la transmission automatique échoue) ----------
+   Lit le texte du PDF du rapport (même structure que « 📋 Rapport d'observation » : Bilan total / Collectif par phase /
+   Joueur par joueur / Notes), reconstruit un rapport au format du site d'observation, affiche un aperçu à vérifier,
+   puis le rattache à un match par le même circuit fiabilisé que la transmission normale (file d'attente + choix du match). */
+function ouvrirImportPdfObservation(){ const i = document.getElementById('obs-pdf-file'); if(i){ i.value = ''; i.click(); } }
+async function obsLignesPdf(file){
+  const pdfjsLib = await loadPdfJs();
+  const pdf = await pdfjsLib.getDocument({ data: await file.arrayBuffer() }).promise;
+  const lignes = [];
+  for(let p = 1; p <= pdf.numPages; p++){
+    const tc = await (await pdf.getPage(p)).getTextContent();
+    const rows = [];
+    tc.items.forEach(it => {
+      if(!it.str || !it.str.trim()) return;
+      const y = it.transform[5], x = it.transform[4];
+      let r = rows.find(r => Math.abs(r.y - y) < 3);
+      if(!r){ r = { y, parts: [] }; rows.push(r); }
+      r.parts.push({ x, t: it.str });
+    });
+    rows.sort((a, b) => b.y - a.y).forEach(r => lignes.push(r.parts.sort((a, b) => a.x - b.x).map(q => q.t.trim()).join(' ').replace(/\s+/g, ' ').replace(/[−–—]/g, '-').trim()));
+  }
+  return lignes.filter(Boolean);
+}
+function obsParserLignes(lignes){
+  const d = { v: 1, observateur: '', duree: '', equipe: '', adversaire: '', date: '', score: null, notes: '', collectif: {}, joueurs: [] };
+  let section = 'entete', phase = null, joueur = null, nbLignes = 0;
+  const NUM = '(\\d+)', PCT = '(?:\\d+\\s*%|-)';
+  const reFull = new RegExp('^(.*?[A-Za-zÀ-ÿ].*?)\\s+' + NUM + '\\s+' + NUM + '\\s+' + NUM + '\\s+' + PCT + '\\s+' + PCT + '\\s*$');
+  const reTrois = new RegExp('^(.*?[A-Za-zÀ-ÿ].*?)\\s+' + NUM + '\\s+' + NUM + '\\s+' + NUM + '\\s*$');
+  const reCompte = /^(But pris|Passes décisives|But)\s+(\d+)(?:\s+\d+)?\s*$/i;
+  const ajouter = (nom, p, m) => {
+    nbLignes++;
+    if(section === 'collectif'){ const ph = phase || (phase = 'Collectif'); (d.collectif[ph] = d.collectif[ph] || []).push([nom, p, m]); }
+    else if(section === 'joueurs' && joueur){ joueur.c.push([nom, p, m]); }
+  };
+  lignes.forEach(l => {
+    let mm;
+    if(/^bilan total/i.test(l)){ section = 'bilan'; return; }
+    if(/^collectif$/i.test(l)){ section = 'collectif'; phase = null; return; }
+    if(/^joueur par joueur/i.test(l)){ section = 'joueurs'; joueur = null; return; }
+    if(/^notes$/i.test(l)){ section = 'notes'; return; }
+    if(section === 'notes'){ d.notes += (d.notes ? '\n' : '') + l; return; }
+    if(section === 'entete'){
+      if((mm = /observateur\s*:?\s*(.+)/i.exec(l))) d.observateur = mm[1].trim().slice(0, 60);
+      if((mm = /(\d{1,2})[\/.](\d{1,2})[\/.](\d{4})/.exec(l))) d.date = mm[3] + '-' + mm[2].padStart(2, '0') + '-' + mm[1].padStart(2, '0');
+      else if((mm = /(\d{4})-(\d{2})-(\d{2})/.exec(l))) d.date = mm[0];
+      if(!d.score && (mm = /(?:^|\s)(\d{1,2})\s*-\s*(\d{1,2})(?:\s|$)/.exec(l)) && !/\d{1,2}[\/.]\d{1,2}[\/.]\d{4}/.test(l)) d.score = [parseInt(mm[1], 10), parseInt(mm[2], 10)];
+      if((mm = /(?:contre|vs\.?|adversaire\s*:?)\s+(.+)/i.exec(l))) d.adversaire = mm[1].replace(/\s*\d{1,2}\s*-\s*\d{1,2}.*$/, '').trim().slice(0, 60);
+      return;
+    }
+    if(section === 'bilan') return;
+    if(/^critère/i.test(l) || /^total/i.test(l)) return;
+    if(section === 'joueurs' && (mm = /^N°\s*(\S+)\s+(.+?)(?:\s*\(gardien\))?$/i.exec(l)) && !/\d+\s+\d+\s+\d+/.test(l)){
+      joueur = { tid: '', num: mm[1].slice(0, 4), nom: mm[2].trim(), gk: /\(gardien\)/i.test(l), c: [] }; d.joueurs.push(joueur); return;
+    }
+    if((mm = reCompte.exec(l))){ ajouter(mm[1].replace(/^but pris$/i, 'But pris').replace(/^passes décisives$/i, 'Passes décisives').replace(/^but$/i, 'But'), parseInt(mm[2], 10), 0); return; }
+    if((mm = reFull.exec(l)) || (mm = reTrois.exec(l))){ ajouter(mm[1].trim(), parseInt(mm[2], 10), parseInt(mm[3], 10)); return; }
+    if(section === 'collectif' && !/^\d+$/.test(l) && l.length < 80){ phase = l; }
+  });
+  d.joueurs = d.joueurs.filter(j => j.c.length);
+  return { d, nbLignes };
+}
+async function importerPdfObservation(file){
+  if(!file) return;
+  let res;
+  try{ res = obsParserLignes(await obsLignesPdf(file)); }
+  catch(e){ console.error(e); alert("Lecture du PDF impossible : " + ((e && e.message) || 'fichier illisible') + ".\nVérifiez votre connexion internet (la lecture des PDF charge une bibliothèque en ligne) puis réessayez."); return; }
+  const d = res.d, nbPh = Object.keys(d.collectif).length;
+  if(!res.nbLignes || (!nbPh && !d.joueurs.length)){
+    alert("Ce PDF n'a pas été reconnu comme un rapport d'observation (aucun tableau « Critère / + / − » trouvé). Si c'est bien un rapport, envoyez-le moi pour que j'adapte la lecture.");
+    return;
+  }
+  window.__obsPdfEnAttente = d;
+  const lignesJ = d.joueurs.map(j => `<div class="obs-bp-row">N° ${escapeHtml(j.num)} <strong>${escapeHtml(j.nom)}</strong>${j.gk ? ' (gardien)' : ''} : ${j.c.length} critère${j.c.length > 1 ? 's' : ''}</div>`).join('');
+  const lignesC = Object.keys(d.collectif).map(ph => `<div class="obs-bp-row"><strong>${escapeHtml(ph)}</strong> : ${d.collectif[ph].length} critère${d.collectif[ph].length > 1 ? 's' : ''}</div>`).join('');
+  openModal(`
+    <div class="modal-header"><h2>📄 Rapport lu dans le PDF</h2><button class="modal-close" onclick="closeModal()">✕</button></div>
+    <div class="hint" style="margin-bottom:10px;">Vérifiez que ce qui a été lu correspond bien au PDF, puis choisissez le match à compléter.</div>
+    <div class="obs-bp-box"><div class="obs-bp-title">Général</div>
+      <div class="obs-bp-row">Observateur : ${escapeHtml(d.observateur || '–')}${d.date ? ' · Date : ' + escapeHtml(d.date) : ''}${d.adversaire ? ' · Adversaire : ' + escapeHtml(d.adversaire) : ''}${d.score ? ' · Score : ' + d.score[0] + '-' + d.score[1] : ''}</div></div>
+    <div class="obs-bp-box"><div class="obs-bp-title">Collectif (${nbPh} phase${nbPh > 1 ? 's' : ''})</div>${lignesC || '<div class="empty-hint">Aucun comportement collectif lu.</div>'}</div>
+    <div class="obs-bp-box"><div class="obs-bp-title">Joueur par joueur (${d.joueurs.length})</div>${lignesJ || '<div class="empty-hint">Aucun joueur lu.</div>'}</div>
+    <button class="btn-primary" style="width:100%;" onclick="closeModal(); confirmerImportPdfObservation()">✓ Importer ce rapport</button>
+    <button class="btn-secondary" style="width:100%; margin-top:8px;" onclick="closeModal()">Annuler</button>`);
+}
+async function confirmerImportPdfObservation(){
+  const d = window.__obsPdfEnAttente; if(!d) return;
+  const p = await obsPendingGet(); p.push({ id: uid(), d, at: new Date().toISOString() }); await metaSet('__obs_pending', p);
+  window.__obsPdfEnAttente = null;
+  await traiterObservationsEnAttente();
 }
 /* ---------- Buts et passes décisives de l'observation → cases « Buts » / « Passes » de la fiche du match ----------
    Chaque joueur du rapport porte l'identifiant (tid) qu'il avait dans Tactileague quand le match a été envoyé au site :
@@ -8523,15 +8619,16 @@ async function attacherObservation(matchId, d){
   showSyncToast(obsResumeReport(reportObs));
 }
 /* Rapport reçu sans match identifié (ex. site ouvert directement) : on demande à quel match le rattacher. */
-function choisirMatchPourObservation(d, matchs){
+function choisirMatchPourObservation(d, matchs, pendingId){
   window.__obsEnAttente = d;
   const tri = matchs.slice().sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
   const suggere = tri.find(x => d.date && x.date === d.date) || tri.find(x => d.adversaire && x.adversaire && x.adversaire.toLowerCase() === String(d.adversaire).toLowerCase());
   openModal(`
     <div class="modal-header"><h2>📋 Rapport d'observation reçu</h2><button class="modal-close" onclick="closeModal()">✕</button></div>
     <div class="hint" style="margin-bottom:12px;">À quel match voulez-vous rattacher ce rapport${d.adversaire ? ' (observation contre <strong>' + escapeHtml(String(d.adversaire)) + '</strong>' + (d.date ? ', ' + escapeHtml(String(d.date)) : '') + ')' : ''} ?</div>
-    ${tri.length ? tri.map(x => `<button type="button" class="btn-secondary" style="width:100%; margin-bottom:8px; text-align:left;${suggere && suggere.id === x.id ? ' border-style:solid; border-color:#0a84ff;' : ''}" onclick="closeModal(); attacherObservation('${x.id}', window.__obsEnAttente)">${escapeHtml(x.date ? formatDate(x.date) : 'Sans date')} · ${escapeHtml(x.adversaire || 'Match')}${x.equipe ? ' · ' + equipeLabel(x.equipe) : ''}${suggere && suggere.id === x.id ? ' — suggéré' : ''}${x.observation ? ' (a déjà un rapport)' : ''}</button>`).join('') : '<div class="empty-hint">Aucun match enregistré : créez d\'abord le match dans l\'onglet Match.</div>'}
-    <button class="btn-secondary" style="width:100%; margin-top:6px;" onclick="closeModal()">Annuler</button>`);
+    ${tri.length ? tri.map(x => `<button type="button" class="btn-secondary" style="width:100%; margin-bottom:8px; text-align:left;${suggere && suggere.id === x.id ? ' border-style:solid; border-color:#0a84ff;' : ''}" onclick="closeModal(); obsAttacherEtPurger('${x.id}', '${pendingId}')">${escapeHtml(x.date ? formatDate(x.date) : 'Sans date')} · ${escapeHtml(x.adversaire || 'Match')}${x.equipe ? ' · ' + equipeLabel(x.equipe) : ''}${suggere && suggere.id === x.id ? ' — suggéré' : ''}${x.observation ? ' (a déjà un rapport)' : ''}</button>`).join('') : '<div class="empty-hint">Aucun match enregistré : créez d\'abord le match dans l\'onglet Match.</div>'}
+    <button class="btn-secondary" style="width:100%; margin-top:6px;" onclick="closeModal()">Plus tard (le rapport reste en attente)</button>
+    <button class="btn-danger-outline" style="width:100%; margin-top:6px;" onclick="closeModal(); obsPendingRemove('${pendingId}')">Supprimer ce rapport</button>`);
 }
 function obsStats(p, m){
   const t = p + m;
@@ -8676,6 +8773,7 @@ function renderMatchViewerBody(m){
       <button class="btn-secondary" style="width:auto; padding:0 18px; white-space:nowrap;" onclick="ouvrirChoixCouleurMaillot('${m.id}')" title="Couleur du maillot">⚙️ Paramètres</button>
       <a class="btn-ai" style="grid-column:1 / -1; white-space:nowrap; text-decoration:none; box-sizing:border-box;" href="https://dbcoaching1985.github.io/obsmatch/" target="_blank" rel="noopener noreferrer" onclick="this.href = observationUrlForCurrentMatch()" title="Ouvrir le site d'observation avec les infos de ce match (adversaire, date, joueurs et numéros) dans un nouvel onglet">👁️ Observation</a>
       <button class="btn-secondary" style="grid-column:1 / -1; white-space:nowrap;" onclick="ouvrirRapportObservation('${m.id}')" title="Voir le rapport reçu du site d'observation pour ce match">📋 Rapport d'observation${m.observation ? ' ✓' : ''}</button>
+      <button class="btn-secondary" style="grid-column:1 / -1; white-space:nowrap;" onclick="ouvrirImportPdfObservation()" title="Secours : importer le PDF d'un rapport d'observation si la transmission automatique a échoué">📄 Importer un PDF d'observation</button>
     </div>
 
     <div class="mv-columns">
@@ -10085,34 +10183,20 @@ function dpRowHtml(nom, st){
   return `<tr><td>${escapeHtml(nom)}</td><td>${st.n}</td><td>${st.P}</td><td>${st.M}</td><td class="${dpCls(st.mean)} b">${st.mean == null ? '–' : dpFmt(st.mean) + ' %'}</td><td class="${dpCls(st.last)}">${st.last == null ? '–' : dpFmt(st.last) + ' %'}</td>${dpDeltaCell(st.delta)}</tr>`;
 }
 const DP_HEAD = '<tr><th>Critère</th><th>Obs.</th><th>+</th><th>−</th><th>Réussite moyenne</th><th>Dernière obs.</th><th>Évolution</th></tr>';
-let dataPerfSheet = 'synthese';
-function setDataPerfSheet(v){ dataPerfSheet = v; renderDataPerf(); }
-function dpColName(i){ let n = ''; i++; while(i > 0){ const r = (i - 1) % 26; n = String.fromCharCode(65 + r) + n; i = Math.floor((i - 1) / 26); } return n; }
-function dpSelect(td, txt){
-  document.querySelectorAll('.xl-sel').forEach(x => x.classList.remove('xl-sel')); td.classList.add('xl-sel');
-  const cell = td.dataset.ref || '', f = document.getElementById('xl-formula'), n = document.getElementById('xl-name');
-  if(n) n.textContent = cell; if(f) f.textContent = td.dataset.f || td.textContent;
+const DP_HEAD2 = '<tr><th>Critère</th><th>Obs.</th><th>+</th><th>−</th><th>Total</th><th>Réussite moy.</th><th>Erreur moy.</th><th>Évol.</th></tr>';
+function dpEvol(d){ if(d == null) return '<td>–</td>'; const r = Math.round(d * 10) / 10; if(r === 0) return '<td>= 0 pt</td>'; return `<td class="${r > 0 ? 'g' : 'r'}">${r > 0 ? '▲ +' : '▼ −'}${dpFmt(Math.abs(r), 1)} pt</td>`; }
+function dpRow2(nom, st, tot){
+  const c = st.mean == null ? '' : (st.mean > 50 ? 'g' : 'r');
+  return `<tr${tot ? ' class="tot"' : ''}><td>${tot ? escapeHtml(nom) : escapeHtml(nom)}</td><td>${st.n}</td><td>${st.P}</td><td>${st.M}</td><td class="b">${st.P + st.M}</td><td class="${c}">${st.mean == null ? '–' : dpFmt(st.mean) + ' %'}</td><td class="${c}">${st.mean == null ? '–' : dpFmt(100 - st.mean) + ' %'}</td>${dpEvol(st.delta)}</tr>`;
 }
-/* Construit une grille : cols = en-têtes, rows = [{cells:[{v, cls, f}], head, sum}] */
-function dpGrid(cols, rows){
-  const th = '<th class="xl-rn"></th>' + cols.map((c, i) => `<th>${dpColName(i)}</th>`).join('');
-  const body = [`<tr class="xl-h"><td class="xl-rn">1</td>${cols.map((c, i) => `<td class="${i === 0 ? 'xl-t' : ''}" data-ref="${dpColName(i)}1" onclick="dpSelect(this)">${escapeHtml(c)}</td>`).join('')}</tr>`];
-  rows.forEach((r, ri) => {
-    const n = ri + 2;
-    body.push(`<tr class="${r.sum ? 'xl-sum' : ''}"><td class="xl-rn">${n}</td>${r.cells.map((c, i) => {
-      const cls = [i === 0 ? 'xl-t' : '', c.cls || ''].join(' ').trim();
-      return `<td class="${cls}" data-ref="${dpColName(i)}${n}" data-f="${escapeHtml(c.f || '')}" onclick="dpSelect(this)">${c.v == null ? '' : c.v}</td>`;
-    }).join('')}</tr>`);
-  });
-  return `<div class="xl-scroll"><table class="xl-grid"><thead><tr>${th}</tr></thead><tbody>${body.join('')}</tbody></table></div>`;
+/* Bloc identique à ceux du rapport d'observation : une ligne par critère + « Total évalué ». perObs = [{p,m}] par observation. */
+function dpBlock(titre, criteres, perObs, joueur){
+  const lignes = Object.keys(criteres).map(nom => {
+    if(joueur && DP_COUNT.includes(nom)){ const t = criteres[nom].reduce((n, e) => n + e.p, 0); return `<tr><td>${escapeHtml(nom)}</td><td>${criteres[nom].length}</td><td></td><td></td><td class="b">${t}</td><td colspan="3">${dpFmt(t / criteres[nom].length, 1)} par match</td></tr>`; }
+    return dpRow2(nom, dpStats(criteres[nom]), false);
+  }).join('');
+  return `<div class="obs-block-title">${titre}</div><div class="obs-table-wrap"><table class="obs-table">${DP_HEAD2}${lignes}${dpRow2('Total évalué', dpStats(perObs), true)}</table></div>`;
 }
-const dpPct = x => x == null ? '–' : dpFmt(x) + ' %';
-function dpDeltaTxt(d){ if(d == null) return { v: '–', cls: 'xl-c' }; const r = Math.round(d * 10) / 10; if(r === 0) return { v: '= 0 pt', cls: '' }; return { v: (r > 0 ? '▲ +' : '▼ −') + dpFmt(Math.abs(r), 1) + ' pt', cls: r > 0 ? 'g' : 'r' }; }
-function dpCritCells(nom, st){
-  const d = dpDeltaTxt(st.delta);
-  return [ { v: escapeHtml(nom) }, { v: st.n }, { v: st.P }, { v: st.M }, { v: dpPct(st.mean), cls: dpCls(st.mean), f: st.n + ' obs. : moyenne des taux « + ÷ (+ + −) »' }, { v: dpPct(st.last), cls: dpCls(st.last) }, { v: d.v, cls: d.cls } ];
-}
-const DP_COLS = ['Critère', 'Obs.', '+', '−', 'Réussite moyenne', 'Dernière obs.', 'Évolution'];
 async function renderDataPerf(){
   const list = document.getElementById('list-effectif');
   const effectif = await loadData('effectif');
@@ -10127,21 +10211,25 @@ async function renderDataPerf(){
   const entete = `
     <div class="fm-panel"><div class="fm-panel-head"><span>Data perf — observations</span></div><div class="fm-panel-body">
       <div class="equipe-filter">${chip('all', `Toutes les équipes (${avecObs.length})`)}${chip('A', `Équipe A (${nbEq('A')})`)}${chip('B', `Équipe B (${nbEq('B')})`)}</div>
-      <div class="hint" style="margin-top:8px;">Toutes les performances des observations sont centralisées ici et <strong>recalculées à chaque nouveau rapport</strong> : la moyenne combine les anciennes et les nouvelles observations (chaque match compte pareil). Vert au-dessus de 50 %, rouge sinon. Touchez une cellule pour voir son détail dans la barre de formule. Changez de catégorie avec les feuilles en bas du tableau.</div>
+      <div class="hint" style="margin-top:8px;">Même présentation que le rapport d'observation, mais cumulée sur tous les matchs observés. <strong>Recalculée à chaque nouveau rapport</strong> : « Réussite moy. » = moyenne des taux de réussite de chaque match (ex. 80 % puis 60 % → 70 %). « + » et « − » sont les totaux cumulés. « Évol. » compare la dernière observation à la moyenne des précédentes.</div>
       ${nbSansEquipe && filtre !== 'all' ? `<div class="hint" style="margin-top:6px;">⚠ ${nbSansEquipe} observation${nbSansEquipe > 1 ? 's' : ''} sur des matchs sans équipe attribuée : ${nbSansEquipe > 1 ? 'elles ne comptent' : 'elle ne compte'} que dans « Toutes les équipes ».</div>` : ''}
     </div></div>`;
   if(!matchs.length){
     list.innerHTML = entete + `<div class="empty">Aucune observation${filtre !== 'all' ? ' pour l\'' + equipeLabel(filtre) : ''} pour l'instant. Dans « Voir le match », appuyez sur « 👁️ Observation », observez le match, puis sur « Envoyer à Tactileague » : les performances apparaîtront ici et se mettront à jour à chaque nouveau rapport.</div>`;
     return;
   }
-  /* --- Collectif : phase → critère → [{p,m}] --- */
-  const collectif = {};
-  matchs.forEach(m => (m.observation.collectif || []).forEach(b => {
-    const ph = (collectif[b.phase] = collectif[b.phase] || {});
-    (b.criteres || []).forEach(c => { (ph[c.nom] = ph[c.nom] || []).push({ p: c.p, m: c.m }); });
-  }));
-  const globalCol = matchs.map(m => { let P = 0, M = 0; (m.observation.collectif || []).forEach(b => (b.criteres || []).forEach(c => { P += c.p; M += c.m; })); return { p: P, m: M }; });
-  /* --- Individuel : joueur → critère → [{p,m}] --- */
+  /* --- Collectif : phase → critère → [{p,m}] et total par observation --- */
+  const collectif = {}, colPerObs = {}, colGlobal = [];
+  matchs.forEach(m => {
+    let GP = 0, GM = 0;
+    (m.observation.collectif || []).forEach(b => {
+      const ph = (collectif[b.phase] = collectif[b.phase] || {}); let P = 0, M = 0;
+      (b.criteres || []).forEach(c => { (ph[c.nom] = ph[c.nom] || []).push({ p: c.p, m: c.m }); P += c.p; M += c.m; });
+      (colPerObs[b.phase] = colPerObs[b.phase] || []).push({ p: P, m: M }); GP += P; GM += M;
+    });
+    colGlobal.push({ p: GP, m: GM });
+  });
+  /* --- Individuel --- */
   const joueurs = new Map();
   matchs.forEach(m => (m.observation.joueurs || []).forEach(j => {
     const e = obsTrouverJoueur(j, effectif, m.convocation || []);
@@ -10150,54 +10238,28 @@ async function renderDataPerf(){
     if(!joueurs.has(cle)) joueurs.set(cle, { nom: e ? e.nom : (j.nom || ('N° ' + j.num)), rattache: !!e, gk: false, obs: 0, criteres: {}, global: [] });
     const J = joueurs.get(cle); J.obs++; if(j.gk) J.gk = true;
     let P = 0, M = 0;
-    j.criteres.forEach(c => {
-      (J.criteres[c.nom] = J.criteres[c.nom] || []).push({ p: c.p, m: c.m });
-      if(!DP_COUNT.includes(c.nom)){ P += c.p; M += c.m; }
-    });
+    j.criteres.forEach(c => { (J.criteres[c.nom] = J.criteres[c.nom] || []).push({ p: c.p, m: c.m }); if(!DP_COUNT.includes(c.nom)){ P += c.p; M += c.m; } });
     J.global.push({ p: P, m: M });
   }));
   const jl = [...joueurs.values()].sort((a, b) => b.obs - a.obs || a.nom.localeCompare(b.nom, 'fr'));
-  const total = (J, nom) => (J.criteres[nom] || []).reduce((n, e) => n + e.p, 0);
-  const jNom = J => escapeHtml(J.nom) + (J.rattache ? '' : ' <em>(hors effectif)</em>') + (J.gk ? ' 🧤' : '');
-
-  /* --- Feuilles (une par catégorie) --- */
-  const sheets = [];
-  sheets.push({ key: 'synthese', label: 'Synthèse collectif', html: () => {
-    const rows = [{ sum: true, cells: dpCritCells('Ensemble collectif', dpStats(globalCol)) }];
-    Object.keys(collectif).forEach(ph => {
-      const all = matchs.map(m => { let P = 0, M = 0; ((m.observation.collectif || []).filter(b => b.phase === ph)).forEach(b => (b.criteres || []).forEach(c => { P += c.p; M += c.m; })); return { p: P, m: M }; }).filter(x => x.p + x.m > 0);
-      rows.push({ cells: dpCritCells(ph, dpStats(all)) });
-    });
-    return dpGrid(DP_COLS, rows);
-  } });
-  Object.keys(collectif).forEach((ph, i) => sheets.push({ key: 'col' + i, label: ph, html: () => dpGrid(DP_COLS, Object.keys(collectif[ph]).map(nom => ({ cells: dpCritCells(nom, dpStats(collectif[ph][nom])) }))) }));
-  sheets.push({ key: 'joueurs', label: 'Joueurs — résumé', html: () => jl.length ? dpGrid(['Joueur', 'Obs.', 'Réussite moyenne', 'Dernière obs.', 'Évolution', 'Buts', 'Passes déc.'],
-    jl.map(J => { const st = dpStats(J.global), d = dpDeltaTxt(st.delta); return { cells: [ { v: jNom(J) }, { v: J.obs }, { v: dpPct(st.mean), cls: dpCls(st.mean) }, { v: dpPct(st.last), cls: dpCls(st.last) }, { v: d.v, cls: d.cls }, { v: total(J, 'But') }, { v: total(J, 'Passes décisives') } ] }; })) : '<div class="empty-hint" style="padding:14px;">Aucun joueur évalué dans ces observations.</div>' });
-  sheets.push({ key: 'detail', label: 'Joueurs — détail', html: () => {
-    if(!jl.length) return '<div class="empty-hint" style="padding:14px;">Aucun joueur évalué dans ces observations.</div>';
-    const rows = [];
-    jl.forEach(J => {
-      const st = dpStats(J.global);
-      rows.push({ sum: true, cells: dpCritCells(jNom(J) + ' — global', st).map((c, i) => i === 0 ? { v: jNom(J) + ' — global' } : c) });
-      Object.keys(J.criteres).forEach(nom => {
-        if(DP_COUNT.includes(nom)){ const t = total(J, nom); rows.push({ cells: [ { v: '&nbsp;&nbsp;' + escapeHtml(nom) }, { v: J.obs }, { v: t }, { v: '' }, { v: dpFmt(t / J.obs, 1) + ' / match' }, { v: '' }, { v: '' } ] }); }
-        else rows.push({ cells: dpCritCells(nom, dpStats(J.criteres[nom])).map((c, i) => i === 0 ? { v: '&nbsp;&nbsp;' + escapeHtml(nom) } : c) });
-      });
-    });
-    return dpGrid(DP_COLS, rows);
-  } });
-  sheets.push({ key: 'obs', label: 'Observations', html: () => dpGrid(['Date', 'Match', 'Observateur', 'Collectif', 'Individuel'], matchs.map(m => { const o = m.observation; let P = 0, M = 0; (o.collectif || []).forEach(b => (b.criteres || []).forEach(c => { P += c.p; M += c.m; }));
+  const colBlocks = Object.keys(collectif).map(ph => dpBlock(escapeHtml(ph), collectif[ph], colPerObs[ph] || [], false)).join('') || '<div class="empty-hint">Aucun comportement collectif noté dans ces observations.</div>';
+  const joueurBlocks = jl.map(J => dpBlock(escapeHtml(J.nom) + (J.rattache ? '' : ' <em>(hors effectif)</em>') + (J.gk ? ' (gardien)' : '') + ' — ' + J.obs + ' observation' + (J.obs > 1 ? 's' : ''), J.criteres, J.global, true)).join('') || '<div class="empty-hint">Aucun joueur évalué dans ces observations.</div>';
+  const obsRows = matchs.map(m => { const o = m.observation; let P = 0, M = 0; (o.collectif || []).forEach(b => (b.criteres || []).forEach(c => { P += c.p; M += c.m; }));
     let jp = 0, jm = 0; (o.joueurs || []).forEach(j => (j.criteres || []).forEach(c => { if(!DP_COUNT.includes(c.nom)){ jp += c.p; jm += c.m; } }));
     const rc = dpRate(P, M), ri = dpRate(jp, jm);
-    return { cells: [ { v: escapeHtml(m.date ? formatDate(m.date) : '–') }, { v: escapeHtml(m.adversaire || 'Match') + (m.equipe ? ' (' + equipeLabel(m.equipe) + ')' : '') }, { v: escapeHtml(o.observateur || '–') }, { v: dpPct(rc), cls: dpCls(rc) }, { v: dpPct(ri), cls: dpCls(ri) } ] }; })) });
-  if(!sheets.some(x => x.key === dataPerfSheet)) dataPerfSheet = 'synthese';
-  const cur = sheets.find(x => x.key === dataPerfSheet);
+    return `<tr><td>${escapeHtml(m.date ? formatDate(m.date) : '–')}</td><td>${escapeHtml(m.adversaire || 'Match')}${m.equipe ? ' (' + equipeLabel(m.equipe) + ')' : ''}</td><td>${escapeHtml(o.observateur || '–')}</td><td class="${dpCls(rc)}">${rc == null ? '–' : dpFmt(rc) + ' %'}</td><td class="${dpCls(ri)}">${ri == null ? '–' : dpFmt(ri) + ' %'}</td></tr>`; }).join('');
   list.innerHTML = entete + `
-    <div class="xl">
-      <div class="xl-bar"><span class="xl-name" id="xl-name">A1</span><span class="xl-fx">fx</span><span class="xl-formula" id="xl-formula">${escapeHtml(cur.label)}</span></div>
-      ${cur.html()}
-      <div class="xl-sheets">${sheets.map(x => `<button type="button" class="xl-sheet${x.key === dataPerfSheet ? ' active' : ''}" onclick="setDataPerfSheet('${x.key}')">${escapeHtml(x.label)}</button>`).join('')}</div>
-    </div>`;
+    <div class="fm-panel"><div class="fm-panel-body">
+      <div class="obs-head">${matchs.length} observation${matchs.length > 1 ? 's' : ''} cumulée${matchs.length > 1 ? 's' : ''}</div>
+      <div class="obs-block-title">Bilan total</div>
+      <div class="obs-table-wrap"><table class="obs-table">${DP_HEAD2}${dpRow2('Ensemble collectif', dpStats(colGlobal), true)}</table></div>
+      <div class="obs-section">Collectif</div>
+      ${colBlocks}
+      <div class="obs-section">Joueur par joueur</div>
+      ${joueurBlocks}
+      <div class="obs-section">Observations prises en compte</div>
+      <div class="obs-table-wrap"><table class="obs-table"><tr><th>Date</th><th>Match</th><th>Observateur</th><th>Collectif</th><th>Individuel</th></tr>${obsRows}</table></div>
+    </div></div>`;
 }
 /* Filtre du rapport d'équipe : 'all' (toutes les équipes), 'A' ou 'B'. Les statistiques de chaque équipe
    sont calculées uniquement à partir des matchs rattachés à cette équipe (et des joueurs convoqués sur ces matchs). */
@@ -10668,7 +10730,10 @@ window.addEventListener('resize', updateFmHeaderHeight);
   updateFmHeaderHeight();
   setTimeout(updateFmHeaderHeight, 300);
   initFirebase();
-  importObservationFromHash(); /* rapport renvoyé par le site d'observation (adresse …#obs=…) */
+  await importObservationFromHash(); /* rapport renvoyé par le site d'observation : mis en file d'attente tout de suite */
+  await Promise.race([__startupSyncDone, new Promise(r => setTimeout(r, 12000))]); /* …puis traité après la synchro de démarrage */
+  obsStartupFini = true;
+  await traiterObservationsEnAttente();
 })();
 </script>
 
