@@ -9719,10 +9719,53 @@ Réponds UNIQUEMENT avec un tableau JSON valide, sans texte autour, sans balises
   }
 }
 /* Tire quelques qualités T.I.P.S au hasard et lance le questionnaire pour ce joueur / ce match. */
+/* Étape de choix : le coach sélectionne lui-même les 4 T.I.P.S sur lesquels l'IA posera ses questions
+   (liste déroulante, toutes catégories, ⭐ = qualités prioritaires U11). « Au hasard » complète avec des qualités
+   prioritaires U11 tirées au sort. Le choix est mémorisé pour les joueurs suivants. */
+function matchTipsOptionsHtml(val){
+  const prioritaires = new Set();
+  Object.keys(TIPS_PRIORITE_U11).forEach(k => TIPS_PRIORITE_U11[k].forEach(i => prioritaires.add(k + ':' + i)));
+  let h = `<option value=""${!val ? ' selected' : ''}>🎲 Au hasard</option>`;
+  Object.keys(TIPS_CATEGORIES).forEach(k => {
+    h += `<optgroup label="${escapeHtml(TIPS_CATEGORIES[k].label)}">` + TIPS_CATEGORIES[k].criteres.map((c, i) => {
+      const v = k + ':' + i;
+      return `<option value="${v}"${val === v ? ' selected' : ''}>${prioritaires.has(v) ? '⭐ ' : ''}${escapeHtml(c)}</option>`;
+    }).join('') + '</optgroup>';
+  });
+  return h;
+}
 async function ouvrirAutoEvalMatch(matchId, jid){
+  const effectif = await loadData('effectif'); const j = effectif.find(p => p.id === jid);
+  let sel = await metaGet('__match_tips_sel'); if(!Array.isArray(sel)) sel = [];
+  const selects = [0, 1, 2, 3].map(n => `
+    <div style="margin-bottom:10px;"><div class="hint" style="margin-bottom:4px;">T.I.P.S n°${n + 1}</div>
+    <select id="matcheval-sel-${n}" style="width:100%; min-width:0;">${matchTipsOptionsHtml(sel[n] || '')}</select></div>`).join('');
+  openMatchEvalOverlay(`
+    <div class="modal-header"><h2>🧠 ${j ? escapeHtml(j.nom) : 'Joueur'}</h2><button class="modal-close" onclick="closeMatchEvalOverlay()">✕</button></div>
+    <div class="hint" style="margin-bottom:12px;">Choisissez les 4 T.I.P.S sur lesquels l'IA vous posera ses questions (⭐ = qualités prioritaires U11). « Au hasard » complète avec des qualités prioritaires. Votre choix est mémorisé pour les joueurs suivants.</div>
+    ${selects}
+    <button class="btn-primary" style="width:100%;" onclick="lancerAutoEvalMatch('${matchId}','${jid}')">▶ Lancer le questionnaire</button>
+    <button class="btn-secondary" style="width:100%; margin-top:8px;" onclick="matchTipsReinitialiser('${matchId}','${jid}')">🎲 Tout remettre au hasard</button>`);
+}
+async function matchTipsReinitialiser(matchId, jid){ await metaSet('__match_tips_sel', []); await ouvrirAutoEvalMatch(matchId, jid); }
+async function lancerAutoEvalMatch(matchId, jid){
+  const choix = [0, 1, 2, 3].map(n => { const el = document.getElementById('matcheval-sel-' + n); return el ? el.value : ''; });
+  const fixes = choix.filter(Boolean);
+  if(new Set(fixes).size !== fixes.length){ alert('Choisissez 4 T.I.P.S différents (un même critère ne peut pas être sélectionné deux fois).'); return; }
+  await metaSet('__match_tips_sel', choix);
+  const criteres = [];
+  const dejaPris = new Set(fixes);
+  const reserve = melangerTableau(poolCriteresU11()).filter(c => !dejaPris.has(c.catKey + ':' + c.critIndex));
+  choix.forEach(v => {
+    if(v){ const [k, i] = v.split(':'); const idx = parseInt(i, 10); criteres.push({ catKey: k, critIndex: idx, catLabel: TIPS_CATEGORIES[k].label, label: TIPS_CATEGORIES[k].criteres[idx] }); }
+    else { const c = reserve.shift(); if(c) criteres.push(c); }
+  });
+  if(!criteres.length) return;
+  await demarrerAutoEvalMatch(matchId, jid, criteres);
+}
+async function demarrerAutoEvalMatch(matchId, jid, criteres){
   const data = await loadData('match'); const m = data.find(x => x.id === matchId); if(!m) return;
   const effectif = await loadData('effectif'); const j = effectif.find(p => p.id === jid);
-  const criteres = tirerCriteresAuHasard(4);
   openMatchEvalOverlay(`
     <div class="modal-header"><h2>🧠 Auto-évaluation — ${j ? escapeHtml(j.nom) : 'Joueur'}</h2><button class="modal-close" onclick="annulerAutoEvalMatch()">✕</button></div>
     <div class="hint" style="text-align:center; padding:36px 0;"><span class="spin"></span> Génération du questionnaire en cours…</div>`);
@@ -10159,6 +10202,9 @@ async function renderEffectifRapports(){
    chaque match compte pareil, quel que soit le nombre d'appuis. Un comportement absent d'un rapport = pas de donnée (≠ 0 %). */
 let dataPerfFiltre = 'all';
 function setDataPerfFiltre(v){ dataPerfFiltre = v; renderDataPerf(); }
+let dataPerfCritere = 'none', dataPerfOrdre = 'desc';
+function setDataPerfCritere(v){ dataPerfCritere = v; renderDataPerf(); }
+function toggleDataPerfOrdre(){ dataPerfOrdre = dataPerfOrdre === 'desc' ? 'asc' : 'desc'; renderDataPerf(); }
 const DP_COUNT = ['But', 'Passes décisives', 'But pris'];
 function dpRate(p, m){ const t = p + m; return t > 0 ? p * 100 / t : null; }
 const dpFmt = (x, d) => x == null ? '–' : x.toFixed(d == null ? 0 : d).replace('.', ',');
@@ -10241,7 +10287,47 @@ async function renderDataPerf(){
     j.criteres.forEach(c => { (J.criteres[c.nom] = J.criteres[c.nom] || []).push({ p: c.p, m: c.m }); if(!DP_COUNT.includes(c.nom)){ P += c.p; M += c.m; } });
     J.global.push({ p: P, m: M });
   }));
-  const jl = [...joueurs.values()].sort((a, b) => b.obs - a.obs || a.nom.localeCompare(b.nom, 'fr'));
+  const jlBase = [...joueurs.values()].sort((a, b) => b.obs - a.obs || a.nom.localeCompare(b.nom, 'fr'));
+  /* --- Classement des joueurs selon le critère choisi --- */
+  const tousCrit = [...new Set(jlBase.flatMap(J => Object.keys(J.criteres)))].sort((a, b) => a.localeCompare(b, 'fr'));
+  if(dataPerfCritere !== 'none' && dataPerfCritere !== 'global' && !tousCrit.includes(dataPerfCritere)) dataPerfCritere = 'none';
+  const critere = dataPerfCritere, estCompte = DP_COUNT.includes(critere);
+  const valJ = J => {
+    if(critere === 'global') return dpStats(J.global).mean;
+    if(estCompte){ const e = J.criteres[critere]; return e ? e.reduce((n, x) => n + x.p, 0) / e.length : null; } /* total par match */
+    const e = J.criteres[critere]; return e ? dpStats(e).mean : null;
+  };
+  const meilleurHaut = critere === 'But pris' ? (dataPerfOrdre !== 'desc') : (dataPerfOrdre === 'desc'); /* « But pris » : moins il y en a, mieux c'est */
+  let jl = jlBase;
+  if(critere !== 'none'){
+    jl = [...jlBase].sort((a, b) => {
+      const va = valJ(a), vb = valJ(b);
+      if(va == null && vb == null) return a.nom.localeCompare(b.nom, 'fr');
+      if(va == null) return 1; if(vb == null) return -1;
+      return (meilleurHaut ? vb - va : va - vb) || a.nom.localeCompare(b.nom, 'fr');
+    });
+  }
+  const libCrit = critere === 'global' ? 'Réussite globale' : critere;
+  const optCrit = `<option value="none"${critere === 'none' ? ' selected' : ''}>Aucun classement</option><option value="global"${critere === 'global' ? ' selected' : ''}>Réussite globale (hors buts et passes)</option>` + tousCrit.map(c => `<option value="${escapeHtml(c)}"${critere === c ? ' selected' : ''}>${escapeHtml(c)}</option>`).join('');
+  const filtreRang = jlBase.length ? `
+      <div class="obs-block-title">🔽 Filtre — classer les joueurs</div>
+      <div style="display:flex; gap:8px; align-items:center; margin-bottom:8px;">
+        <select style="flex:1; min-width:0;" onchange="setDataPerfCritere(this.value)">${optCrit}</select>
+        ${critere !== 'none' ? `<button type="button" class="btn-secondary" style="white-space:nowrap;" onclick="toggleDataPerfOrdre()">${dataPerfOrdre === 'desc' ? '▼ Meilleur → moins bon' : '▲ Moins bon → meilleur'}</button>` : ''}
+      </div>` : '';
+  let classement = '';
+  if(critere !== 'none' && jl.length){
+    const lignes = jl.map((J, i) => {
+      const v = valJ(J);
+      let cellule;
+      if(v == null) cellule = '<td>–</td><td>–</td><td>–</td><td>–</td>';
+      else if(estCompte){ const t = J.criteres[critere].reduce((n, x) => n + x.p, 0); cellule = `<td>${J.criteres[critere].length}</td><td class="b">${t}</td><td colspan="2">${dpFmt(v, 1)} par match</td>`; }
+      else { const st = dpStats(critere === 'global' ? J.global : J.criteres[critere]); const c = st.mean > 50 ? 'g' : 'r'; cellule = `<td>${st.n}</td><td class="${c}">${dpFmt(st.mean)} %</td><td class="${c}">${dpFmt(100 - st.mean)} %</td>${dpEvol(st.delta)}`; }
+      return `<tr><td class="b">${v == null ? '–' : (i + 1)}</td><td>${escapeHtml(J.nom)}${J.gk ? ' (gardien)' : ''}</td>${cellule}</tr>`;
+    }).join('');
+    const entetes = estCompte ? '<th>Rang</th><th>Joueur</th><th>Obs.</th><th>Total</th><th colspan="2">Moyenne</th>' : '<th>Rang</th><th>Joueur</th><th>Obs.</th><th>Réussite moy.</th><th>Erreur moy.</th><th>Évol.</th>';
+    classement = `<div class="obs-block-title">Classement — ${escapeHtml(libCrit)}</div><div class="obs-table-wrap"><table class="obs-table"><tr>${entetes}</tr>${lignes}</table></div>`;
+  }
   const colBlocks = Object.keys(collectif).map(ph => dpBlock(escapeHtml(ph), collectif[ph], colPerObs[ph] || [], false)).join('') || '<div class="empty-hint">Aucun comportement collectif noté dans ces observations.</div>';
   const joueurBlocks = jl.map(J => dpBlock(escapeHtml(J.nom) + (J.rattache ? '' : ' <em>(hors effectif)</em>') + (J.gk ? ' (gardien)' : '') + ' — ' + J.obs + ' observation' + (J.obs > 1 ? 's' : ''), J.criteres, J.global, true)).join('') || '<div class="empty-hint">Aucun joueur évalué dans ces observations.</div>';
   const obsRows = matchs.map(m => { const o = m.observation; let P = 0, M = 0; (o.collectif || []).forEach(b => (b.criteres || []).forEach(c => { P += c.p; M += c.m; }));
@@ -10256,6 +10342,7 @@ async function renderDataPerf(){
       <div class="obs-section">Collectif</div>
       ${colBlocks}
       <div class="obs-section">Joueur par joueur</div>
+      ${filtreRang}${classement}
       ${joueurBlocks}
       <div class="obs-section">Observations prises en compte</div>
       <div class="obs-table-wrap"><table class="obs-table"><tr><th>Date</th><th>Match</th><th>Observateur</th><th>Collectif</th><th>Individuel</th></tr>${obsRows}</table></div>
