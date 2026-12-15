@@ -1137,6 +1137,35 @@
 
 
 
+
+  /* ---- Pad d'évaluation en direct (séance) ---- */
+  #spad{ position:fixed; inset:0; z-index:100000; background:#0b1220; color:#e8eefc; display:none; flex-direction:column; }
+  #spad.show{ display:flex; }
+  .spad-top{ display:flex; align-items:center; justify-content:space-between; gap:10px; padding:calc(10px + env(safe-area-inset-top)) 12px 10px; background:#111a2e; border-bottom:1px solid #22304d; }
+  .spad-t1{ font-weight:800; font-size:15px; } .spad-t2{ font-size:12.5px; color:#9db0d6; margin-top:2px; }
+  .spad-x{ background:#22304d; color:#fff; border:none; width:36px; height:36px; border-radius:50%; font-size:16px; }
+  .spad-body{ flex:1; overflow:auto; padding:12px; -webkit-overflow-scrolling:touch; }
+  .spad-bar{ display:flex; gap:10px; padding:10px 12px calc(10px + env(safe-area-inset-bottom)); background:#111a2e; border-top:1px solid #22304d; }
+  .spad-bar button{ flex:1; padding:14px 10px; border:none; border-radius:12px; font-size:15px; font-weight:800; color:#fff; background:#2563eb; }
+  .spad-bar button.sec{ background:#22304d; flex:0 0 36%; }
+  .spad-bar button.fin{ background:#16a34a; }
+  .spad-lbl{ font-size:12px; color:#9db0d6; margin:12px 0 4px; }
+  #spad select{ width:100%; padding:11px 8px; font-size:15px; border-radius:10px; background:#16223b; color:#fff; border:1px solid #2c3d63; }
+  table.spad-t{ border-collapse:separate; border-spacing:0; width:max-content; min-width:100%; }
+  table.spad-t th{ position:sticky; top:0; z-index:2; background:#111a2e; font-size:11.5px; font-weight:700; padding:8px 4px; min-width:96px; max-width:110px; border-bottom:1px solid #22304d; vertical-align:bottom; }
+  table.spad-t th .c{ display:block; color:#7f94c4; font-weight:600; font-size:10px; }
+  table.spad-t td{ padding:6px 4px; border-bottom:1px solid #1a2745; text-align:center; }
+  table.spad-t th:first-child, table.spad-t td:first-child{ position:sticky; left:0; z-index:3; background:#0b1220; text-align:left; min-width:96px; max-width:110px; padding-left:6px; font-size:13px; font-weight:700; }
+  table.spad-t th:first-child{ z-index:4; background:#111a2e; }
+  .spad-cell{ display:flex; gap:6px; justify-content:center; }
+  .spad-b{ width:40px; height:40px; border:none; border-radius:10px; font-size:22px; font-weight:900; color:#fff; touch-action:manipulation; }
+  .spad-b.p{ background:#16a34a; } .spad-b.m{ background:#dc2626; } .spad-b:active{ transform:scale(.92); filter:brightness(1.25); }
+  .spad-st{ font-size:11.5px; margin-top:4px; color:#9db0d6; } .spad-st b{ font-size:13px; }
+  .spad-net{ font-size:11px; color:#9db0d6; margin-top:3px; line-height:1.35; }
+  .spad-chip{ display:inline-block; padding:10px 18px; border-radius:10px; background:#e5e7eb; color:#111; font-weight:800; margin-right:8px; border:2px solid transparent; }
+  .spad-chip.on{ background:#2563eb; color:#fff; }
+  .spad-st .ok{ color:#4ade80; } .spad-st .mid{ color:#fbbf24; } .spad-st .ko{ color:#f87171; }
+
   /* ---- Data perf ---- */
   .dp-player{ border:1px solid rgba(0,0,0,0.15); border-radius:10px; margin:8px 0; padding:8px 12px; background:#fff; }
   .dp-player summary{ cursor:pointer; font-size:14px; }
@@ -5363,7 +5392,7 @@ async function renderSeanceDetailPanel(id){
     ${exHtml}
     <div class="seance-detail-actions">
       <button class="btn-secondary" onclick="openSeancePresence('${s.id}')">👥 Présence (${(s.presence || []).length})</button>
-      <button class="btn-ai" onclick="openSeanceEvaluation('${s.id}')">🧠 Évaluation des joueurs</button>
+      <button class="btn-ai" onclick="ouvrirPadSeance('${s.id}')">🎛️ Évaluation des joueurs</button>
       <button class="btn-ai" onclick="openSeanceEvaluationCollective('${s.id}')">📊 Évaluer la séance${s.evaluationCollective ? ` (${s.evaluationCollective.note.toFixed(0)}/100)` : ''}</button>
       <button class="btn-secondary" onclick="openSeanceSheet('${s.id}')">🖥️ Voir la séance en plein écran</button>
       <button class="btn-secondary" onclick="printSeance(event, '${s.id}')">📄 Générer le PDF</button>
@@ -7302,7 +7331,7 @@ async function openSeanceDetail(id){
     ${exHtml}
     <div class="seance-detail-actions">
       <button class="btn-secondary" onclick="openSeancePresence('${s.id}')">👥 Présence (${(s.presence || []).length})</button>
-      <button class="btn-ai" onclick="openSeanceEvaluation('${s.id}')">🧠 Évaluation des joueurs</button>
+      <button class="btn-ai" onclick="ouvrirPadSeance('${s.id}')">🎛️ Évaluation des joueurs</button>
       <button class="btn-ai" onclick="openSeanceEvaluationCollective('${s.id}')">📊 Évaluer la séance${s.evaluationCollective ? ` (${s.evaluationCollective.note.toFixed(0)}/100)` : ''}</button>
       <button class="btn-secondary" onclick="openSeanceSheet('${s.id}')">🖥️ Voir la séance en plein écran</button>
       <button class="btn-secondary" onclick="printSeance(event, '${s.id}')">📄 Générer le PDF</button>
@@ -9846,6 +9875,328 @@ async function finaliserAutoEvalMatch(){
     });
     if(modifie) await saveData('effectif', effectif);
   }
+}
+
+
+/* =========================================================
+   PAD D'ÉVALUATION EN DIRECT (séance) — Pad 1 / Pad 2, 2 coachs, 2 appareils
+   • Chaque appareil possède SON pad (1 ou 2) avec SON groupe de joueurs et n'écrit que dans SON document en ligne :
+     aucune écriture concurrente possible. Les compteurs ✓/✗ sont additifs, la fusion finale est une simple addition.
+   • Synchronisation en ligne (même compte cloud) à chaque appui, avec état affiché ; mémoire locale en secours.
+   • Un joueur sans aucun appui n'est PAS noté (il apparaît « non évalué »).
+   • Efficacité = ✓ ÷ (✓ + ✗) ; note /5 = efficacité ÷ 20 ; report dans la fiche : moyenne avec la note existante,
+     et appliqué sans doublon même si le compte rendu est régénéré.
+   ========================================================= */
+function padOptionsHtml(val){
+  const prio = new Set();
+  Object.keys(TIPS_PRIORITE_U11).forEach(k => TIPS_PRIORITE_U11[k].forEach(i => prio.add(k + ':' + i)));
+  let h = `<option value=""${!val ? ' selected' : ''}>— (aucun)</option>`;
+  Object.keys(TIPS_CATEGORIES).forEach(k => {
+    h += `<optgroup label="${escapeHtml(TIPS_CATEGORIES[k].label)}">` + TIPS_CATEGORIES[k].criteres.map((c, i) => {
+      const v = k + ':' + i; return `<option value="${v}"${val === v ? ' selected' : ''}>${prio.has(v) ? '⭐ ' : ''}${escapeHtml(c)}</option>`;
+    }).join('') + '</optgroup>';
+  });
+  return h;
+}
+function padEl(){ let el = document.getElementById('spad'); if(!el){ el = document.createElement('div'); el.id = 'spad'; document.body.appendChild(el); } return el; }
+function padNbActions(ex){ let n = 0; Object.values(ex.tally || {}).forEach(a => a.forEach(c => { n += c.p + c.m; })); return n; }
+function padTotalActions(exos){ return exos.reduce((n, e) => n + padNbActions(e), 0); }
+
+/* ----- Cloud (un document par pad : users/{uid}/data/padlive/items/{séance}__pad{n}) ----- */
+function padCloudOk(){ return !!(typeof fbDb !== 'undefined' && fbDb && typeof fbUser !== 'undefined' && fbUser); }
+function padDocRef(seanceId, n){ return fbDb.collection('users').doc(fbUser.uid).collection('data').doc('padlive').collection('items').doc(seanceId + '__pad' + n); }
+function padPayload(P){ return { seanceId: P.seanceId, pad: P.pad, sid: P.sid, fini: !!P.fini, cur: P.cur, updatedAt: new Date().toISOString(), json: JSON.stringify({ joueurs: P.joueurs, exos: P.exos, titre: P.titre, date: P.date }) }; }
+function padParseDoc(x){ try{ return { ...x, etat: JSON.parse(x.json) }; }catch(e){ return null; } }
+async function padLireDoc(seanceId, n){
+  if(!padCloudOk()) return { ok: false, data: null };
+  try{ const d = await padDocRef(seanceId, n).get(); return { ok: true, data: d.exists ? padParseDoc(d.data()) : null }; }
+  catch(e){ return { ok: false, data: null }; }
+}
+const padActif = d => !!(d && !d.fini && (Date.now() - Date.parse(d.updatedAt || 0)) < 12 * 3600 * 1000);
+window.__padNet = { etat: 'local', autre: null, unsub: null, timer: null, dirty: false, tDebounce: null };
+function padMajBadge(){
+  const N = window.__padNet, P = window.__spad; const b = document.getElementById('spad-sync'), o = document.getElementById('spad-autre');
+  if(b) b.textContent = !padCloudOk() ? '📴 mode local (non connecté)' : N.etat === 'ok' ? '☁️ synchronisé' : N.etat === 'sync' ? '⏳ synchronisation…' : '⚠️ hors ligne — nouvel essai automatique';
+  if(o && P){
+    const d = N.autre, n = P.pad === 1 ? 2 : 1;
+    o.textContent = !padCloudOk() ? '' : !d ? `Pad ${n} : pas encore démarré` : `Pad ${n} : ${d.fini ? 'terminé ✅' : 'exercice ' + (d.cur + 1) + '/' + d.etat.exos.length} · ${padTotalActions(d.etat.exos)} actions · ${d.etat.joueurs.length} joueurs`;
+  }
+}
+async function padPush(){
+  const P = window.__spad, N = window.__padNet; if(!P) return true;
+  if(!padCloudOk()){ N.etat = 'local'; padMajBadge(); return false; }
+  N.etat = 'sync'; padMajBadge();
+  try{ await padDocRef(P.seanceId, P.pad).set(padPayload(P)); N.dirty = false; N.etat = 'ok'; padMajBadge(); return true; }
+  catch(e){ console.error('Sync pad', e); N.dirty = true; N.etat = 'ko'; padMajBadge(); return false; }
+}
+function padSauver(){
+  const P = window.__spad, N = window.__padNet; if(!P) return;
+  metaSet('__spad_' + P.seanceId + '_' + P.pad, P).catch(() => {});
+  N.dirty = true; clearTimeout(N.tDebounce); N.tDebounce = setTimeout(padPush, 900);
+}
+function padNetStart(){
+  const P = window.__spad, N = window.__padNet; padNetStop();
+  if(padCloudOk()){
+    try{ N.unsub = padDocRef(P.seanceId, P.pad === 1 ? 2 : 1).onSnapshot(snap => {
+      N.autre = snap.exists ? padParseDoc(snap.data()) : null;
+      if(N.autre && N.autre.sid !== P.sid) N.autre = null; /* ancienne évaluation : ignorée */
+      padMajBadge(); padAttenteMaj();
+    }, () => {}); }catch(e){}
+  }
+  N.timer = setInterval(() => { if(N.dirty && window.__spad) padPush(); }, 8000);
+  padMajBadge();
+}
+function padNetStop(){ const N = window.__padNet; if(N.unsub){ try{ N.unsub(); }catch(e){} N.unsub = null; } clearInterval(N.timer); clearTimeout(N.tDebounce); N.autre = null; }
+
+/* ----- Ouverture / choix du pad et du groupe ----- */
+async function ouvrirPadSeance(id){
+  const data = await loadData('seances'); const s = data.find(x => x.id === id); if(!s) return;
+  const effectif = await loadData('effectif');
+  if(!effectif.some(j => (s.presence || []).includes(j.id))){ alert('Aucun joueur marqué présent pour cette séance. Renseignez d’abord la présence.'); return; }
+  for(const n of [1, 2]){
+    const saved = await metaGet('__spad_' + id + '_' + n);
+    if(saved && saved.exos && saved.exos.length && confirm(`Une évaluation en direct (Pad ${n}) est en cours sur cet appareil pour cette séance.\nOK = la reprendre · Annuler = autres options`)){
+      window.__spad = saved; padNetStart();
+      if(saved.fini){ await padFinaliser(false); return; }
+      padRender(); return;
+    }
+  }
+  if(s.padSeance){
+    openModal(`
+      <div class="modal-header"><h2>🎛️ Évaluation des joueurs</h2><button class="modal-close" onclick="closeModal()">✕</button></div>
+      <button class="btn-primary" style="width:100%;" onclick="padChoisir('${id}')">▶ Nouvelle évaluation en direct</button>
+      <button class="btn-secondary" style="width:100%; margin-top:10px;" onclick="padVoirDernier('${id}')">📄 Dernier compte rendu</button>`);
+    return;
+  }
+  await padChoisir(id);
+}
+async function padChoisir(id){
+  closeModal();
+  const data = await loadData('seances'); const s = data.find(x => x.id === id); if(!s) return;
+  const effectif = await loadData('effectif');
+  const presents = effectif.filter(j => (s.presence || []).includes(j.id)).map(j => ({ id: j.id, nom: j.nom, numero: j.numero }))
+    .sort((a, b) => (a.numero == null ? 999 : a.numero) - (b.numero == null ? 999 : b.numero));
+  const docs = { 1: (await padLireDoc(id, 1)).data, 2: (await padLireDoc(id, 2)).data };
+  window.__padSetup = { id, presents, docs, pad: (padActif(docs[1]) && !padActif(docs[2])) ? 2 : 1, coche: new Set() };
+  padSetupDefauts(); padSetupRender();
+}
+function padSetupAilleurs(){ const S = window.__padSetup, autre = S.docs[S.pad === 1 ? 2 : 1]; return padActif(autre) ? new Set(autre.etat.joueurs.map(j => j.id)) : new Set(); }
+function padSetupDefauts(){ const S = window.__padSetup, ail = padSetupAilleurs(); S.coche = new Set(S.presents.filter(j => !ail.has(j.id)).map(j => j.id)); }
+function padSetupPad(n){ const S = window.__padSetup; S.pad = n; padSetupDefauts(); padSetupRender(); }
+function padSetupToggle(jid, on){ const S = window.__padSetup; if(on) S.coche.add(jid); else S.coche.delete(jid); const el = document.getElementById('pad-setup-nb'); if(el) el.textContent = S.coche.size; }
+function padSetupRender(){
+  const S = window.__padSetup, ail = padSetupAilleurs(), autreN = S.pad === 1 ? 2 : 1;
+  const infoAutre = padActif(S.docs[autreN]) ? `<div class="hint" style="margin:8px 0;">Le Pad ${autreN} est déjà en cours sur un autre appareil (${S.docs[autreN].etat.joueurs.length} joueurs). Ses joueurs sont désactivés ici.</div>` : '';
+  const infoMoi = padActif(S.docs[S.pad]) ? `<div class="hint" style="margin:8px 0; color:#b45309;">⚠ Le Pad ${S.pad} semble déjà utilisé sur un autre appareil : choisissez plutôt l'autre pad.</div>` : '';
+  openModal(`
+    <div class="modal-header"><h2>🎛️ Évaluation en direct</h2><button class="modal-close" onclick="closeModal()">✕</button></div>
+    <div class="hint" style="margin-bottom:10px;">Deux coachs peuvent évaluer en même temps, chacun sur son appareil : un pad par groupe. Les deux pads se synchronisent en ligne (même compte).</div>
+    <div><button type="button" class="spad-chip${S.pad === 1 ? ' on' : ''}" onclick="padSetupPad(1)">Pad 1</button><button type="button" class="spad-chip${S.pad === 2 ? ' on' : ''}" onclick="padSetupPad(2)">Pad 2</button></div>
+    ${infoAutre}${infoMoi}
+    <div class="list-header">Mon groupe (<span id="pad-setup-nb">${S.coche.size}</span> joueur${S.presents.length > 1 ? 's' : ''} présent${S.presents.length > 1 ? 's' : ''} : ${S.presents.length})</div>
+    <div class="checklist-box">${S.presents.map(j => `<div class="checklist-row"><label class="cl-left" style="flex:1; cursor:pointer;"><input type="checkbox" ${S.coche.has(j.id) ? 'checked' : ''} ${ail.has(j.id) ? 'disabled' : ''} onchange="padSetupToggle('${j.id}', this.checked)"><span>${j.numero != null ? '#' + j.numero + ' · ' : ''}${escapeHtml(j.nom)}${ail.has(j.id) ? ' (Pad ' + autreN + ')' : ''}</span></label></div>`).join('')}</div>
+    <button class="btn-primary" style="width:100%; margin-top:14px;" onclick="padDemarrer()">▶ Démarrer le Pad ${S.pad}</button>`);
+}
+async function padDemarrer(){
+  const S = window.__padSetup; if(!S) return;
+  const joueurs = S.presents.filter(j => S.coche.has(j.id));
+  if(!joueurs.length){ alert('Cochez au moins un joueur pour ce pad.'); return; }
+  if(padActif(S.docs[S.pad]) && !confirm(`Le Pad ${S.pad} semble déjà utilisé sur un autre appareil. Continuer quand même ?`)) return;
+  closeModal();
+  const data = await loadData('seances'); const sc = data.find(x => x.id === S.id); if(!sc) return;
+  const autre = S.docs[S.pad === 1 ? 2 : 1];
+  const sid = padActif(autre) ? autre.sid : uid();
+  const exos = ((sc.exercices && sc.exercices.length) ? sc.exercices : [{ titre: 'Séance' }]).map(e => ({ titre: e.titre || 'Exercice', tips: [], tally: {} }));
+  let det = []; try{ det = detecterCriteresTravaillesU11(sc).filter(c => c.catKey != null && c.critIndex != null).slice(0, 4); }catch(e){}
+  exos[0].tips = det.map(c => ({ catKey: c.catKey, critIndex: c.critIndex, catLabel: c.catLabel, label: c.label }));
+  window.__spad = { seanceId: S.id, pad: S.pad, sid, titre: sc.theme || 'Séance', date: sc.date || '', joueurs, exos, cur: 0, step: 'config', undo: [], fini: false };
+  window.__padSetup = null;
+  padNetStart(); padSauver(); padPush(); padRender();
+}
+
+/* ----- Écran du pad ----- */
+function padRender(){
+  const P = window.__spad; if(!P) return;
+  const el = padEl(); el.classList.add('show'); document.body.style.overflow = 'hidden';
+  const ex = P.exos[P.cur], last = P.cur === P.exos.length - 1;
+  const top = `<div class="spad-top"><div><div class="spad-t1">🎛️ Pad ${P.pad} · ${escapeHtml(P.titre)}</div><div class="spad-t2">Exercice ${P.cur + 1}/${P.exos.length} · ${escapeHtml(ex.titre)} · ${P.joueurs.length} joueurs</div><div class="spad-net"><span id="spad-sync"></span><br><span id="spad-autre"></span></div></div><button class="spad-x" onclick="padQuitter()">✕</button></div>`;
+  if(P.step === 'config'){
+    el.innerHTML = top + `<div class="spad-body">
+      <div style="font-size:14px; color:#c9d6f2;">Choisissez les <strong>4 T.I.P.S</strong> sur lesquels évaluer les joueurs de votre groupe pendant cet exercice (⭐ = qualités prioritaires U11).</div>
+      ${[0, 1, 2, 3].map(n => { const t = ex.tips[n]; return `<div class="spad-lbl">T.I.P.S n°${n + 1}</div><select id="spad-sel-${n}">${padOptionsHtml(t ? t.catKey + ':' + t.critIndex : '')}</select>`; }).join('')}
+    </div><div class="spad-bar"><button onclick="padValiderTips()">▶ Démarrer l'exercice</button></div>`;
+    padMajBadge(); return;
+  }
+  const lignes = P.joueurs.map((j, ji) => `<tr><td>${j.numero != null ? '#' + j.numero + ' ' : ''}${escapeHtml(j.nom)}</td>${ex.tips.map((t, ti) => `
+    <td><div class="spad-cell"><button class="spad-b p" onclick="padTap(${ji},${ti},'p')">✓</button><button class="spad-b m" onclick="padTap(${ji},${ti},'m')">✗</button></div><div class="spad-st" id="spc-${ji}-${ti}">${padStatHtml((ex.tally[j.id] || [])[ti])}</div></td>`).join('')}</tr>`).join('');
+  el.innerHTML = top + `<div class="spad-body"><table class="spad-t"><thead><tr><th>Joueur</th>${ex.tips.map(t => `<th>${escapeHtml(t.label)}<span class="c">${escapeHtml(t.catLabel || '')}</span></th>`).join('')}</tr></thead><tbody>${lignes}</tbody></table></div>
+    <div class="spad-bar"><button class="sec" onclick="padAnnuler()">↶ Annuler</button><button class="${last ? 'fin' : ''}" onclick="padSuivant()">${last ? '🏁 Terminer mon pad' : 'Suivant ▶'}</button></div>`;
+  padMajBadge();
+}
+function padStatHtml(c){
+  if(!c || (c.p + c.m) === 0) return '–';
+  const pct = Math.round(c.p / (c.p + c.m) * 100);
+  return `<b class="${pct >= 70 ? 'ok' : pct >= 40 ? 'mid' : 'ko'}">${pct}%</b> · ${c.p}✓ ${c.m}✗`;
+}
+function padValiderTips(){
+  const P = window.__spad; if(!P) return;
+  const vals = [0, 1, 2, 3].map(n => document.getElementById('spad-sel-' + n).value).filter(Boolean);
+  if(!vals.length){ alert('Choisissez au moins un T.I.P.S.'); return; }
+  if(new Set(vals).size !== vals.length){ alert('Choisissez des T.I.P.S différents (pas deux fois le même).'); return; }
+  P.exos[P.cur].tips = vals.map(v => { const [k, i] = v.split(':'); const idx = parseInt(i, 10); return { catKey: k, critIndex: idx, catLabel: TIPS_CATEGORIES[k].label, label: TIPS_CATEGORIES[k].criteres[idx] }; });
+  P.exos[P.cur].tally = {}; P.undo = []; P.step = 'pad'; padSauver(); padRender();
+}
+function padTap(ji, ti, kind){
+  const P = window.__spad; if(!P) return;
+  const ex = P.exos[P.cur], j = P.joueurs[ji];
+  const arr = (ex.tally[j.id] = ex.tally[j.id] || ex.tips.map(() => ({ p: 0, m: 0 })));
+  arr[ti][kind]++; P.undo.push([ji, ti, kind]);
+  const c = document.getElementById(`spc-${ji}-${ti}`); if(c) c.innerHTML = padStatHtml(arr[ti]);
+  if(navigator.vibrate) try{ navigator.vibrate(12); }catch(e){}
+  padSauver();
+}
+function padAnnuler(){
+  const P = window.__spad; if(!P || !P.undo.length) return;
+  const [ji, ti, kind] = P.undo.pop(); const ex = P.exos[P.cur], j = P.joueurs[ji];
+  const arr = ex.tally[j.id]; if(arr && arr[ti][kind] > 0) arr[ti][kind]--;
+  const c = document.getElementById(`spc-${ji}-${ti}`); if(c) c.innerHTML = padStatHtml(arr ? arr[ti] : null);
+  padSauver();
+}
+function padSuivant(){
+  const P = window.__spad; if(!P) return;
+  if(P.cur === P.exos.length - 1){ if(confirm('Terminer votre pad ?')) padTerminer(); return; }
+  const prev = P.exos[P.cur].tips; P.cur++; P.exos[P.cur].tips = prev.map(t => ({ ...t })); P.step = 'config'; P.undo = []; padSauver(); padRender();
+}
+function padFermerOverlay(){ const e = document.getElementById('spad'); if(e) e.classList.remove('show'); document.body.style.overflow = ''; }
+function padQuitter(){
+  const P = window.__spad; if(!P) return;
+  if(!confirm('Quitter le pad ? Votre progression est conservée et synchronisée : vous pourrez la reprendre avec « Évaluation des joueurs ».')) return;
+  padSauver(); padPush(); padNetStop(); padFermerOverlay(); window.__spad = null;
+}
+
+/* ----- Fin de séance : fusion des deux pads ----- */
+async function padTerminer(){
+  const P = window.__spad; if(!P) return;
+  P.fini = true; metaSet('__spad_' + P.seanceId + '_' + P.pad, P).catch(() => {});
+  padFermerOverlay();
+  await padPush();
+  await padFinaliser(false);
+}
+async function padFinaliser(force){
+  const P = window.__spad; if(!P) return;
+  const lecture = await padLireDoc(P.seanceId, P.pad === 1 ? 2 : 1);
+  let autre = (lecture.data && lecture.data.sid === P.sid) ? lecture.data : null;
+  if(!force){
+    if(!lecture.ok){
+      if(!confirm('Impossible de joindre l\'autre pad (hors ligne ou non connecté).\nGénérer le compte rendu avec VOTRE pad uniquement ?\n(Si un 2ᵉ coach évalue en même temps, annulez, retrouvez du réseau puis rouvrez « Évaluation des joueurs ».)')){ padNetStart(); padAttente(); return; }
+    } else if(autre && !autre.fini){ padAttente(); return; }
+  }
+  await padGenerer(P, autre, !lecture.ok || (force && autre && !autre.fini));
+}
+function padAttente(){
+  const P = window.__spad; if(!P || !P.fini) return;
+  if(!window.__padNet.unsub && padCloudOk()) padNetStart();
+  const d = window.__padNet.autre;
+  const n = P.pad === 1 ? 2 : 1;
+  openModal(`
+    <div class="modal-header"><h2>⏳ En attente du Pad ${n}</h2><button class="modal-close" onclick="closeModal()">✕</button></div>
+    <div class="hint" id="pad-attente-txt">${d ? `Pad ${n} : exercice ${d.cur + 1}/${d.etat.exos.length} · ${padTotalActions(d.etat.exos)} actions synchronisées.` : `Pad ${n} : en attente de synchronisation…`}</div>
+    <div class="hint" style="margin-top:8px;">Votre pad est terminé et synchronisé. Le compte rendu se générera automatiquement dès que l'autre coach aura terminé.</div>
+    <button class="btn-secondary" style="width:100%; margin-top:14px;" onclick="closeModal(); padFinaliser(true)">📄 Générer maintenant (sans attendre le Pad ${n})</button>
+    <button class="btn-secondary" style="width:100%; margin-top:8px;" onclick="closeModal()">Fermer (je reviendrai)</button>`);
+}
+function padAttenteMaj(){
+  const P = window.__spad, d = window.__padNet.autre; if(!P || !P.fini) return;
+  const t = document.getElementById('pad-attente-txt'); if(!t) return;
+  if(d && d.fini){ closeModal(); padFinaliser(false); return; }
+  const n = P.pad === 1 ? 2 : 1;
+  t.textContent = d ? `Pad ${n} : exercice ${d.cur + 1}/${d.etat.exos.length} · ${padTotalActions(d.etat.exos)} actions synchronisées.` : `Pad ${n} : en attente de synchronisation…`;
+}
+async function padGenerer(P, autre, partiel){
+  const pads = [{ joueurs: P.joueurs, exos: P.exos }];
+  if(autre) pads.push({ joueurs: autre.etat.joueurs, exos: autre.etat.exos });
+  const tousJoueurs = {}; pads.forEach(p => p.joueurs.forEach(j => { tousJoueurs[j.id] = j; }));
+  const agg = {};
+  pads.forEach(p => p.exos.forEach(ex => ex.tips.forEach((t, ti) => {
+    const key = t.catKey + ':' + t.critIndex; agg[key] = agg[key] || { t, par: {} };
+    p.joueurs.forEach(j => { const c = (ex.tally[j.id] || [])[ti]; if(!c) return; const a = (agg[key].par[j.id] = agg[key].par[j.id] || { p: 0, m: 0 }); a.p += c.p; a.m += c.m; });
+  })));
+  const resultats = [];
+  Object.keys(agg).forEach(key => Object.keys(agg[key].par).forEach(jid => {
+    const a = agg[key].par[jid], j = tousJoueurs[jid]; if(!a || a.p + a.m === 0) return; /* aucun appui = non évalué = pas de note */
+    const pct = a.p / (a.p + a.m) * 100;
+    resultats.push({ jid, nom: j.nom, numero: j.numero, catKey: agg[key].t.catKey, critIndex: agg[key].t.critIndex, catLabel: agg[key].t.catLabel, label: agg[key].t.label, p: a.p, m: a.m, pct, note: Math.round(pct / 20 * 10) / 10 });
+  }));
+  const evalues = new Set(resultats.map(r => r.jid));
+  const nonEvalues = Object.values(tousJoueurs).filter(j => !evalues.has(j.id)).map(j => j.nom);
+  const nbEx = Math.max(...pads.map(p => p.exos.length));
+  const exosRes = [];
+  for(let i = 0; i < nbEx; i++){
+    const tips = new Set(); let actions = 0, titre = '';
+    pads.forEach(p => { const e = p.exos[i]; if(!e) return; titre = titre || e.titre; e.tips.forEach(t => tips.add(t.label)); actions += padNbActions(e); });
+    exosRes.push({ titre: titre || 'Exercice', tips: [...tips], actions });
+  }
+  const data = await loadData('seances'); const sc = data.find(x => x.id === P.seanceId);
+  const eff = await loadData('effectif');
+  const prev = (sc && sc.padSeance && sc.padSeance.sid === P.sid && sc.padSeance.applied) ? sc.padSeance.applied : {};
+  const applied = {};
+  resultats.forEach(r => {
+    const j = eff.find(p => p.id === r.jid); if(!j) return;
+    const niveau = Math.min(5, Math.max(1, r.note));
+    j.evaluation = j.evaluation || {}; j.evaluation[r.catKey] = j.evaluation[r.catKey] || {};
+    const cle = r.jid + '|' + r.catKey + '|' + r.critIndex, cur = j.evaluation[r.catKey][r.critIndex], pv = prev[cle];
+    const avant = (pv && cur === pv.apres) ? pv.avant : cur; /* annule l'application précédente si on régénère : jamais de doublon */
+    const apres = (avant > 0) ? (avant + niveau) / 2 : niveau; /* même règle de report qu'avant */
+    j.evaluation[r.catKey][r.critIndex] = apres; applied[cle] = { avant: avant > 0 ? avant : null, apres };
+  });
+  if(resultats.length) await saveData('effectif', eff);
+  const rapport = { sid: P.sid, date: new Date().toISOString(), exos: exosRes, nbJoueurs: Object.keys(tousJoueurs).length, nbPads: pads.length, partiel: !!partiel, resultats, nonEvalues, applied };
+  if(sc){ sc.padSeance = rapport; await saveData('seances', data); }
+  await metaSet('__spad_' + P.seanceId + '_' + P.pad, {});
+  padNetStop(); padFermerOverlay(); window.__spad = null;
+  padAfficherCompteRendu(rapport, P.titre, P.date);
+}
+async function padVoirDernier(id){
+  const data = await loadData('seances'); const s = data.find(x => x.id === id); if(!s || !s.padSeance) return;
+  padAfficherCompteRendu(s.padSeance, s.theme || 'Séance', s.date || '');
+}
+function padAfficherCompteRendu(r, titre, dateSeance){
+  const fmt = x => (Math.round(x * 10) / 10).toString().replace('.', ',');
+  const parTip = {};
+  r.resultats.forEach(x => { const k = x.catKey + ':' + x.critIndex; (parTip[k] = parTip[k] || { label: x.label, catLabel: x.catLabel, l: [] }).l.push(x); });
+  const tips = Object.values(parTip).map(g => { g.l.sort((a, b) => b.pct - a.pct || (b.p + b.m) - (a.p + a.m)); const P = g.l.reduce((n, x) => n + x.p, 0), M = g.l.reduce((n, x) => n + x.m, 0); g.groupe = P / (P + M) * 100; return g; });
+  const parJ = {};
+  r.resultats.forEach(x => { (parJ[x.jid] = parJ[x.jid] || { nom: x.nom, numero: x.numero, notes: [] }).notes.push(x.note); });
+  const joueurs = Object.values(parJ).map(j => ({ ...j, moy: j.notes.reduce((a, b) => a + b, 0) / j.notes.length })).sort((a, b) => b.moy - a.moy);
+  const dateTxt = dateSeance ? formatDate(dateSeance) : formatDate(r.date.slice(0, 10));
+  const totalActions = r.exos.reduce((n, e) => n + e.actions, 0);
+  const fort = tips.length ? [...tips].sort((a, b) => b.groupe - a.groupe)[0] : null, faible = tips.length ? [...tips].sort((a, b) => a.groupe - b.groupe)[0] : null;
+  const nonEv = r.nonEvalues || [];
+  const synth = [];
+  synth.push(`Séance « ${titre} » du ${dateTxt} : ${r.exos.length} exercice${r.exos.length > 1 ? 's' : ''}, ${r.nbPads || 1} pad${(r.nbPads || 1) > 1 ? 's' : ''}, ${joueurs.length} joueur${joueurs.length > 1 ? 's' : ''} évalué${joueurs.length > 1 ? 's' : ''}, ${totalActions} actions.`);
+  if(r.partiel) synth.push('⚠ Compte rendu partiel : les données de l\'autre pad n\'étaient pas toutes disponibles. Rouvrez « Évaluation des joueurs » une fois l\'autre pad synchronisé pour régénérer le compte rendu complet.');
+  if(fort) synth.push(`Qualité la mieux maîtrisée par le groupe : ${fort.label} (${Math.round(fort.groupe)} % d'efficacité).`);
+  if(faible && faible !== fort) synth.push(`Qualité à retravailler : ${faible.label} (${Math.round(faible.groupe)} % d'efficacité).`);
+  if(joueurs.length) synth.push(`Meilleure note moyenne : ${joueurs[0].nom} (${fmt(joueurs[0].moy)}/5)` + (joueurs.length > 1 ? ` · la plus basse : ${joueurs[joueurs.length - 1].nom} (${fmt(joueurs[joueurs.length - 1].moy)}/5).` : '.'));
+  if(nonEv.length) synth.push(`Non évalués (aucun appui, donc aucune note) : ${nonEv.join(', ')}.`);
+  let txt = 'COMPTE RENDU DE SÉANCE\n' + synth.join('\n') + '\n\nEXERCICES\n' + r.exos.map((e, i) => `${i + 1}. ${e.titre} — T.I.P.S : ${e.tips.join(', ') || '–'} (${e.actions} actions)`).join('\n');
+  tips.forEach(g => { txt += `\n\n${g.label} (groupe : ${Math.round(g.groupe)} %)\n` + g.l.map((x, i) => `${i + 1}. ${x.nom} : ${x.p}✓ ${x.m}✗ → ${Math.round(x.pct)} % → ${fmt(x.note)}/5`).join('\n'); });
+  window.__padTexte = txt;
+  const th = '<tr><th>Rang</th><th>Joueur</th><th>✓</th><th>✗</th><th>Efficacité</th><th>Note /5</th></tr>';
+  const tableTip = g => `<div class="obs-block-title">${escapeHtml(g.label)} <span style="font-weight:400;">· ${escapeHtml(g.catLabel || '')} · groupe ${Math.round(g.groupe)} %</span></div><div class="obs-table-wrap"><table class="obs-table">${th}${g.l.map((x, i) => `<tr><td class="b">${i + 1}</td><td>${escapeHtml(x.nom)}</td><td>${x.p}</td><td>${x.m}</td><td class="${x.pct >= 50 ? 'g' : 'r'}">${Math.round(x.pct)} %</td><td class="b ${x.pct >= 50 ? 'g' : 'r'}">${fmt(x.note)}</td></tr>`).join('')}</table></div>`;
+  openModal(`
+    <div class="modal-header"><h2>📄 Compte rendu de séance</h2><button class="modal-close" onclick="closeModal(); renderSeances();">✕</button></div>
+    <div class="obs-bp-box"><div class="obs-bp-title">Synthèse</div>${synth.map(l => `<div class="obs-bp-row">${escapeHtml(l)}</div>`).join('')}</div>
+    <div class="obs-block-title">Exercices</div>
+    <div class="obs-table-wrap"><table class="obs-table"><tr><th>#</th><th>Exercice</th><th>T.I.P.S évalués</th><th>Actions</th></tr>${r.exos.map((e, i) => `<tr><td>${i + 1}</td><td>${escapeHtml(e.titre)}</td><td>${escapeHtml(e.tips.join(', ') || '–')}</td><td>${e.actions}</td></tr>`).join('')}</table></div>
+    <div class="obs-section">Note sur 5 par T.I.P.S</div>
+    ${tips.map(tableTip).join('') || '<div class="empty-hint">Aucune action évaluée pendant la séance.</div>'}
+    <div class="obs-section">Moyenne par joueur</div>
+    <div class="obs-table-wrap"><table class="obs-table"><tr><th>Rang</th><th>Joueur</th><th>T.I.P.S évalués</th><th>Note moyenne /5</th></tr>${joueurs.map((j, i) => `<tr><td class="b">${i + 1}</td><td>${escapeHtml(j.nom)}</td><td>${j.notes.length}</td><td class="b ${j.moy >= 2.5 ? 'g' : 'r'}">${fmt(j.moy)}</td></tr>`).join('')}</table></div>
+    ${nonEv.length ? `<div class="hint" style="margin-top:10px;"><strong>Non évalués</strong> (aucun appui, donc aucune note et aucun report dans la fiche) : ${escapeHtml(nonEv.join(', '))}.</div>` : ''}
+    <div class="hint" style="margin-top:10px;">Les notes des joueurs évalués ont été reportées dans leur fiche d'évaluation (moyennées avec les notes déjà existantes).</div>
+    <button class="btn-secondary" style="width:100%; margin-top:12px;" onclick="navigator.clipboard && navigator.clipboard.writeText(window.__padTexte).then(() => alert('Compte rendu copié.'))">📋 Copier le compte rendu</button>
+    <button class="btn-primary" style="width:100%; margin-top:8px;" onclick="closeModal(); renderSeances();">Terminer</button>`);
 }
 
 /* ---------- Glisser-déposer des joueurs sur le terrain ---------- */
