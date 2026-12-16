@@ -1311,7 +1311,10 @@
     <div id="exbank-list-wrap">
       <div class="list-header" style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px;">
         <span>Banque d'exercices</span>
-        <button type="button" class="btn-primary" onclick="openExerciseBankEditor()">+ Nouvel exercice</button>
+        <span style="display:flex; gap:8px; flex-wrap:wrap;">
+          <a class="btn-secondary" href="https://dbcoaching1985.github.io/dbcoaching/" target="_blank" rel="noopener noreferrer" style="text-decoration:none; display:inline-flex; align-items:center; gap:6px; padding:10px 14px; border-radius:10px;">🔗 Exercices DB Coaching ↗</a>
+          <button type="button" class="btn-primary" onclick="openExerciseBankEditor()">+ Nouvel exercice</button>
+        </span>
       </div>
       <div class="hint" style="margin-bottom:14px;">Créez vos exercices avec une fiche complète (espace, effectif, temps de jeu, but du jeu, règles, schéma tactique...) et exportez-les en image A4, prête à imprimer ou partager.</div>
       <div class="ag-events-layout">
@@ -5825,6 +5828,7 @@ async function openExerciseBankEditor(id){
     exficheEditing = found ? JSON.parse(JSON.stringify(found)) : nouvelleFicheExercice();
   }else{
     exficheEditing = nouvelleFicheExercice();
+    if(window.__exfPrefill){ Object.assign(exficheEditing, window.__exfPrefill); window.__exfPrefill = null; } /* import depuis DB Coaching */
   }
   exficheEditing.effectif = exficheEditing.effectif || { noir:0, bleu:0, rouge:0, jaune:0 };
   exficheEditing.terrain = exficheEditing.terrain || { tokens:[], ballon:null, portes:[], fleches:[], materiels:[], zones:[], lignes:[] };
@@ -5846,6 +5850,7 @@ async function openExerciseBankEditor(id){
   const ex = exficheEditing;
   wrap.innerHTML = `
     <button type="button" class="btn-ghost" onclick="closeExerciseBankEditor()">‹ Retour à la banque</button>
+    ${ex.imageSource ? `<details open style="margin:10px 0;"><summary style="cursor:pointer; font-weight:700;">🖼️ Fiche d'origine (DB Coaching) — vérifiez les champs pré-remplis puis dessinez le schéma</summary><img src="${ex.imageSource}" alt="Fiche d'origine" style="max-width:100%; border:1px solid #ddd; border-radius:8px; margin-top:8px;"></details>` : ''}
     <div class="exfiche-editor">
       <div class="exfiche-form-col">
         <div class="exfiche-section-title">Identité de l'exercice</div>
@@ -9977,7 +9982,7 @@ async function padChoisir(id){
   const presents = effectif.filter(j => (s.presence || []).includes(j.id)).map(j => ({ id: j.id, nom: j.nom, numero: j.numero }))
     .sort((a, b) => (a.numero == null ? 999 : a.numero) - (b.numero == null ? 999 : b.numero));
   const docs = { 1: (await padLireDoc(id, 1)).data, 2: (await padLireDoc(id, 2)).data };
-  window.__padSetup = { id, presents, docs, pad: (padActif(docs[1]) && !padActif(docs[2])) ? 2 : 1, coche: new Set() };
+  window.__padSetup = { id, presents, docs, pad: (padActif(docs[1]) && !padActif(docs[2])) ? 2 : 1, coche: new Set(), preset: s.padPreset || [], exTitres: (s.exercices && s.exercices.length) ? s.exercices.map(e => e.titre || 'Exercice') : ['Séance'] };
   padSetupDefauts(); padSetupRender();
 }
 function padSetupAilleurs(){ const S = window.__padSetup, autre = S.docs[S.pad === 1 ? 2 : 1]; return padActif(autre) ? new Set(autre.etat.joueurs.map(j => j.id)) : new Set(); }
@@ -9995,7 +10000,8 @@ function padSetupRender(){
     ${infoAutre}${infoMoi}
     <div class="list-header">Mon groupe (<span id="pad-setup-nb">${S.coche.size}</span> joueur${S.presents.length > 1 ? 's' : ''} présent${S.presents.length > 1 ? 's' : ''} : ${S.presents.length})</div>
     <div class="checklist-box">${S.presents.map(j => `<div class="checklist-row"><label class="cl-left" style="flex:1; cursor:pointer;"><input type="checkbox" ${S.coche.has(j.id) ? 'checked' : ''} ${ail.has(j.id) ? 'disabled' : ''} onchange="padSetupToggle('${j.id}', this.checked)"><span>${j.numero != null ? '#' + j.numero + ' · ' : ''}${escapeHtml(j.nom)}${ail.has(j.id) ? ' (Pad ' + autreN + ')' : ''}</span></label></div>`).join('')}</div>
-    <button class="btn-primary" style="width:100%; margin-top:14px;" onclick="padDemarrer()">▶ Démarrer le Pad ${S.pad}</button>`);
+    <button class="btn-secondary" style="width:100%; margin-top:14px;" onclick="padPresetOuvrir()">⚙️ Préréglages T.I.P.S (avant la séance)${padPresetNb(S) ? ' · ✅ ' + padPresetNb(S) + '/' + S.exTitres.length + ' exercice' + (S.exTitres.length > 1 ? 's' : '') : ''}</button>
+    <button class="btn-primary" style="width:100%; margin-top:10px;" onclick="padDemarrer()">▶ Démarrer le Pad ${S.pad}</button>`);
 }
 async function padDemarrer(){
   const S = window.__padSetup; if(!S) return;
@@ -10009,9 +10015,55 @@ async function padDemarrer(){
   const exos = ((sc.exercices && sc.exercices.length) ? sc.exercices : [{ titre: 'Séance' }]).map(e => ({ titre: e.titre || 'Exercice', tips: [], tally: {} }));
   let det = []; try{ det = detecterCriteresTravaillesU11(sc).filter(c => c.catKey != null && c.critIndex != null).slice(0, 4); }catch(e){}
   exos[0].tips = det.map(c => ({ catKey: c.catKey, critIndex: c.critIndex, catLabel: c.catLabel, label: c.label }));
-  window.__spad = { seanceId: S.id, pad: S.pad, sid, titre: sc.theme || 'Séance', date: sc.date || '', joueurs, exos, cur: 0, step: 'config', undo: [], fini: false };
+  const preset = sc.padPreset || [];
+  const presetTips = exos.map((e, i) => (preset[i] && preset[i].length) ? preset[i].map(padTipFromVal) : null);
+  if(presetTips[0]) exos[0].tips = presetTips[0].map(t => ({ ...t }));
+  window.__spad = { seanceId: S.id, pad: S.pad, sid, titre: sc.theme || 'Séance', date: sc.date || '', joueurs, exos, cur: 0, step: presetTips[0] ? 'pad' : 'config', undo: [], fini: false, presetTips };
   window.__padSetup = null;
   padNetStart(); padSauver(); padPush(); padRender();
+}
+
+
+/* ----- Préréglages : objectifs T.I.P.S de chaque exercice, définis en amont de la séance ----- */
+const padTipFromVal = v => { const [k, i] = v.split(':'); const idx = parseInt(i, 10); return { catKey: k, critIndex: idx, catLabel: TIPS_CATEGORIES[k].label, label: TIPS_CATEGORIES[k].criteres[idx] }; };
+function padPresetNb(S){ return (S.preset || []).filter(a => a && a.length).length; }
+function padPresetOuvrir(){
+  const S = window.__padSetup; if(!S) return;
+  const blocs = S.exTitres.map((t, i) => `
+    <div class="obs-block-title">Exercice ${i + 1} · ${escapeHtml(t)}</div>
+    ${[0, 1, 2, 3].map(n => { const v = ((S.preset || [])[i] || [])[n] || ''; return `<select id="pp-${i}-${n}" style="width:100%; margin-bottom:6px; padding:9px 6px;">${padOptionsHtml(v)}</select>`; }).join('')}`).join('');
+  openModal(`
+    <div class="modal-header"><h2>⚙️ Préréglages T.I.P.S</h2><button class="modal-close" onclick="padSetupRender()">✕</button></div>
+    <div class="hint" style="margin-bottom:8px;">Choisissez à l'avance jusqu'à 4 T.I.P.S par exercice (⭐ = priorités U11). Au lancement du pad, l'exercice s'ouvre directement sur ces objectifs, sans étape de choix. Vous pourrez toujours les modifier avant le premier appui.</div>
+    <div style="display:flex; gap:8px; margin-bottom:6px;">
+      <button type="button" class="btn-secondary" style="flex:1;" onclick="padPresetDetectes()">✨ Qualités détectées</button>
+      ${S.exTitres.length > 1 ? `<button type="button" class="btn-secondary" style="flex:1;" onclick="padPresetCopier()">⤵️ Copier l'ex. 1 partout</button>` : ''}
+    </div>
+    ${blocs}
+    <button class="btn-primary" style="width:100%; margin-top:14px;" onclick="padPresetSave()">💾 Enregistrer les préréglages</button>
+    <button class="btn-secondary" style="width:100%; margin-top:8px;" onclick="padPresetVider()">🗑️ Tout effacer</button>`);
+}
+function padPresetLire(i){ return [0, 1, 2, 3].map(n => { const el = document.getElementById(`pp-${i}-${n}`); return el ? el.value : ''; }); }
+function padPresetEcrire(i, vals){ [0, 1, 2, 3].forEach(n => { const el = document.getElementById(`pp-${i}-${n}`); if(el) el.value = vals[n] || ''; }); }
+function padPresetCopier(){ const S = window.__padSetup; const v = padPresetLire(0); S.exTitres.forEach((t, i) => padPresetEcrire(i, v)); }
+async function padPresetDetectes(){
+  const S = window.__padSetup; const data = await loadData('seances'); const sc = data.find(x => x.id === S.id); if(!sc) return;
+  let det = []; try{ det = detecterCriteresTravaillesU11(sc).filter(c => c.catKey != null && c.critIndex != null).slice(0, 4); }catch(e){}
+  if(!det.length){ alert("Aucune qualité T.I.P.S détectée automatiquement dans cette séance : choisissez-les à la main."); return; }
+  const vals = det.map(c => c.catKey + ':' + c.critIndex); S.exTitres.forEach((t, i) => padPresetEcrire(i, vals));
+}
+function padPresetVider(){ const S = window.__padSetup; S.exTitres.forEach((t, i) => padPresetEcrire(i, [])); }
+async function padPresetSave(){
+  const S = window.__padSetup; if(!S) return;
+  const preset = [];
+  for(let i = 0; i < S.exTitres.length; i++){
+    const v = padPresetLire(i).filter(Boolean);
+    if(new Set(v).size !== v.length){ alert(`Exercice ${i + 1} : choisissez des T.I.P.S différents (pas deux fois le même).`); return; }
+    preset.push(v);
+  }
+  const data = await loadData('seances'); const sc = data.find(x => x.id === S.id); if(!sc) return;
+  sc.padPreset = preset; await saveData('seances', data);
+  S.preset = preset; padSetupRender();
 }
 
 /* ----- Écran du pad ----- */
@@ -10030,7 +10082,7 @@ function padRender(){
   const lignes = P.joueurs.map((j, ji) => `<tr><td>${j.numero != null ? '#' + j.numero + ' ' : ''}${escapeHtml(j.nom)}</td>${ex.tips.map((t, ti) => `
     <td><div class="spad-cell"><button class="spad-b p" onclick="padTap(${ji},${ti},'p')">✓</button><button class="spad-b m" onclick="padTap(${ji},${ti},'m')">✗</button></div><div class="spad-st" id="spc-${ji}-${ti}">${padStatHtml((ex.tally[j.id] || [])[ti])}</div></td>`).join('')}</tr>`).join('');
   el.innerHTML = top + `<div class="spad-body"><table class="spad-t"><thead><tr><th>Joueur</th>${ex.tips.map(t => `<th>${escapeHtml(t.label)}<span class="c">${escapeHtml(t.catLabel || '')}</span></th>`).join('')}</tr></thead><tbody>${lignes}</tbody></table></div>
-    <div class="spad-bar"><button class="sec" onclick="padAnnuler()">↶ Annuler</button><button class="${last ? 'fin' : ''}" onclick="padSuivant()">${last ? '🏁 Terminer mon pad' : 'Suivant ▶'}</button></div>`;
+    <div class="spad-bar"><button class="sec" style="flex:0 0 30%;" onclick="padAnnuler()">↶ Annuler</button>${padNbActions(ex) === 0 ? '<button class="sec" style="flex:0 0 15%;" onclick="padReconfig()" title="Changer les T.I.P.S de cet exercice">⚙️</button>' : ''}<button class="${last ? 'fin' : ''}" onclick="padSuivant()">${last ? '🏁 Terminer mon pad' : 'Suivant ▶'}</button></div>`;
   padMajBadge();
 }
 function padStatHtml(c){
@@ -10038,6 +10090,7 @@ function padStatHtml(c){
   const pct = Math.round(c.p / (c.p + c.m) * 100);
   return `<b class="${pct >= 70 ? 'ok' : pct >= 40 ? 'mid' : 'ko'}">${pct}%</b> · ${c.p}✓ ${c.m}✗`;
 }
+function padReconfig(){ const P = window.__spad; if(!P || padNbActions(P.exos[P.cur]) > 0) return; P.step = 'config'; padRender(); }
 function padValiderTips(){
   const P = window.__spad; if(!P) return;
   const vals = [0, 1, 2, 3].map(n => document.getElementById('spad-sel-' + n).value).filter(Boolean);
@@ -10065,7 +10118,11 @@ function padAnnuler(){
 function padSuivant(){
   const P = window.__spad; if(!P) return;
   if(P.cur === P.exos.length - 1){ if(confirm('Terminer votre pad ?')) padTerminer(); return; }
-  const prev = P.exos[P.cur].tips; P.cur++; P.exos[P.cur].tips = prev.map(t => ({ ...t })); P.step = 'config'; P.undo = []; padSauver(); padRender();
+  const prev = P.exos[P.cur].tips, pre = P.presetTips && P.presetTips[P.cur + 1];
+  P.cur++;
+  if(pre){ P.exos[P.cur].tips = pre.map(t => ({ ...t })); P.step = 'pad'; }
+  else { P.exos[P.cur].tips = prev.map(t => ({ ...t })); P.step = 'config'; }
+  P.undo = []; padSauver(); padRender();
 }
 function padFermerOverlay(){ const e = document.getElementById('spad'); if(e) e.classList.remove('show'); document.body.style.overflow = ''; }
 function padQuitter(){
@@ -10197,6 +10254,109 @@ function padAfficherCompteRendu(r, titre, dateSeance){
     <div class="hint" style="margin-top:10px;">Les notes des joueurs évalués ont été reportées dans leur fiche d'évaluation (moyennées avec les notes déjà existantes).</div>
     <button class="btn-secondary" style="width:100%; margin-top:12px;" onclick="navigator.clipboard && navigator.clipboard.writeText(window.__padTexte).then(() => alert('Compte rendu copié.'))">📋 Copier le compte rendu</button>
     <button class="btn-primary" style="width:100%; margin-top:8px;" onclick="closeModal(); renderSeances();">Terminer</button>`);
+}
+
+
+/* =========================================================
+   IMPORT D'UN EXERCICE DEPUIS DB COACHING
+   DB Coaching (https://dbcoaching1985.github.io) envoie l'image de la fiche + ses infos par postMessage
+   (ou via l'adresse …#exo=…). Tactileague lit l'image avec l'IA (clé Gemini de l'appareil), pré-remplit une
+   nouvelle fiche d'exercice, et l'ouvre dans la banque d'exercices pour vérification avant enregistrement.
+   ========================================================= */
+const DBCOACHING_ORIGIN = 'https://dbcoaching1985.github.io';
+window.__dbcQueue = []; window.__dbcVus = new Set(); window.__appPret = false;
+function dbcLireFichier(blob){ return new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = () => rej(new Error('lecture')); r.readAsDataURL(blob); }); }
+async function dbcImageVersDataUrl(src){
+  if(!src) return null;
+  if(/^data:image\//.test(src)) return src;
+  const r = await fetch(src, { mode: 'cors' }); if(!r.ok) throw new Error('image ' + r.status);
+  return dbcLireFichier(await r.blob());
+}
+function dbcRedimensionner(dataUrl, max = 1200, q = 0.75){
+  return new Promise(res => {
+    const img = new Image();
+    img.onload = () => {
+      const k = Math.min(1, max / Math.max(img.width, img.height)); const c = document.createElement('canvas');
+      c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+      const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(img, 0, 0, c.width, c.height);
+      try{ res(c.toDataURL('image/jpeg', q)); }catch(e){ res(dataUrl); }
+    };
+    img.onerror = () => res(dataUrl); img.src = dataUrl;
+  });
+}
+function dbcMetaVersFiche(m){
+  m = m || {};
+  const f = {};
+  const proc = String(m.procede || '').toLowerCase();
+  f.tagType = /situation/.test(proc) ? 'SITUATION' : /exercice/.test(proc) ? 'EXERCICE' : /jeu/.test(proc) ? 'JEU' : 'JEU';
+  const th = String(m.theme || '').toLowerCase();
+  f.tagCategorie = /technique|geste/.test(th) ? 'TECHNIQUE' : /psychomotricit|physique|endurance/.test(th) ? 'PHYSIQUE' : 'TACTIQUE';
+  const cat = String(m.categorie || '').toUpperCase().trim();
+  f.categorie = SEANCE_CATEGORIES.includes(cat) ? cat : '';
+  f.titre = (m.titre || [m.procede, m.numero ? 'n°' + m.numero : '', m.objectif || m.theme ? '— ' + (m.objectif || m.theme) : ''].filter(Boolean).join(' ')).trim().slice(0, 120);
+  f.surface = m.surface ? String(m.surface).slice(0, 40) : '';
+  const nb = parseInt(m.joueurs, 10); f.effectif = { noir: isNaN(nb) ? 0 : nb, bleu: 0, rouge: 0, jaune: 0 };
+  if(m.duree) f.tempsLigne1 = String(m.duree).replace(/\s+/g, ' ').slice(0, 60) + ' temps effectif';
+  if(m.objectif) f.butDuJeu = String(m.objectif).slice(0, 300);
+  return f;
+}
+async function dbcLireImageIA(dataUrl, meta){
+  const prompt = `Cette image est une fiche d'exercice de football (banque d'exercices). Lis le texte ET le schéma, puis renvoie UNIQUEMENT un objet JSON (sans texte autour, sans balises) avec exactement ces clés :
+{"titre":"", "tagCategorie":"TACTIQUE|TECHNIQUE|PHYSIQUE|MENTAL|GARDIEN", "tagType":"JEU|EXERCICE|SITUATION|ANALYTIQUE", "surface":"ex. 35x25m", "effectif":{"noir":0,"bleu":0,"rouge":0,"jaune":0}, "tempsLigne1":"ex. 12 minutes temps effectif", "tempsLigne2":"ex. 3 séquences de 4 minutes", "butDuJeu":"une idée par ligne séparée par \\n", "regles":"une règle par ligne séparée par \\n", "difficulte":2, "variablesComplexifiantes":"une par ligne", "variablesSimplifiantes":"une par ligne", "comportements":"comportements attendus, un par ligne"}
+Règles : recopie fidèlement ce qui est écrit sur la fiche ; n'invente RIEN : si une information n'est pas visible, mets "" (ou 0 pour les nombres). "effectif" = nombre de joueurs de chaque couleur de maillot/plot visibles sur le schéma ou la légende. "difficulte" : 1 facile, 2 moyenne, 3 difficile. Infos déjà connues (à confirmer avec l'image) : ${JSON.stringify(meta || {})}.`;
+  const txt = await callAI({ prompt, images: [dataUrl], maxTokens: 1800, system: "Tu extrais les informations d'une fiche d'exercice de football en JSON strict, en français, sans rien inventer." });
+  const m = /\{[\s\S]*\}/.exec(String(txt || '')); if(!m) throw new Error("réponse de l'IA illisible");
+  return JSON.parse(m[0]);
+}
+function dbcFusion(f, ia){
+  const t = k => (typeof ia[k] === 'string' && ia[k].trim()) ? ia[k].trim() : '';
+  ['titre', 'surface', 'tempsLigne1', 'tempsLigne2', 'butDuJeu', 'regles', 'variablesComplexifiantes', 'variablesSimplifiantes', 'comportements'].forEach(k => { const v = t(k); if(v) f[k] = v; });
+  if(FICHE_TAGS_CATEGORIE.includes(ia.tagCategorie)) f.tagCategorie = ia.tagCategorie;
+  if(FICHE_TAGS_TYPE.includes(ia.tagType)) f.tagType = ia.tagType;
+  const d = parseInt(ia.difficulte, 10); if(d >= 1 && d <= 3) f.difficulte = d;
+  if(ia.effectif){ const e = { noir: 0, bleu: 0, rouge: 0, jaune: 0 }; let tot = 0; Object.keys(e).forEach(c => { const n = parseInt(ia.effectif[c], 10); e[c] = isNaN(n) || n < 0 ? 0 : n; tot += e[c]; }); if(tot > 0) f.effectif = e; }
+}
+async function importerExerciceDBCoaching(p){
+  const meta = p.meta || {};
+  openModal(`<div class="modal-header"><h2>📥 Import depuis DB Coaching</h2></div><div class="hint" id="dbc-etat">Préparation de la fiche…</div>`);
+  const etat = t => { const el = document.getElementById('dbc-etat'); if(el) el.textContent = t; };
+  const fiche = Object.assign(nouvelleFicheExercice(), dbcMetaVersFiche(meta));
+  let bilan = '';
+  let dataUrl = null;
+  try{ dataUrl = await dbcRedimensionner(await dbcImageVersDataUrl(p.image || p.img)); }catch(e){ console.error(e); }
+  if(dataUrl){
+    fiche.imageSource = dataUrl;
+    if(getGeminiKey()){
+      etat("Lecture de l'image par l'IA…");
+      try{ dbcFusion(fiche, await dbcLireImageIA(dataUrl, meta)); bilan = "Champs pré-remplis à partir de l'image (lue par l'IA) : vérifiez-les avant d'enregistrer."; }
+      catch(e){ console.error(e); bilan = "L'IA n'a pas pu lire l'image (" + ((e && e.message) || 'erreur') + ") : la fiche est pré-remplie avec les informations de DB Coaching seulement."; }
+    }else bilan = "Aucune clé IA sur cet appareil (Outils → « 🤖 Clé IA ») : la fiche est pré-remplie avec les informations de DB Coaching seulement. L'image d'origine est affichée en référence.";
+  }else bilan = "L'image n'a pas pu être récupérée : la fiche est pré-remplie avec les informations de DB Coaching seulement.";
+  closeModal();
+  window.__exfPrefill = fiche;
+  openSection('seances'); switchSubTab('seances', 'banque');
+  await openExerciseBankEditor();
+  if(bilan) setTimeout(() => alert(bilan + "\nLe schéma tactique (pions, flèches) est à dessiner dans l'éditeur, avec la fiche d'origine affichée au-dessus pour référence."), 250);
+}
+async function dbcTraiterMessage(d){
+  if(!d || d.type !== 'dbcoaching-exo' || !d.id) return;
+  if(window.__dbcVus.has(d.id)) return; /* le site envoie plusieurs fois jusqu'à l'accusé de réception */
+  window.__dbcVus.add(d.id);
+  await importerExerciceDBCoaching(d);
+}
+window.addEventListener('message', e => {
+  if(e.origin !== DBCOACHING_ORIGIN) return; /* seules les données de DB Coaching sont acceptées */
+  const d = e.data; if(!d || d.type !== 'dbcoaching-exo') return;
+  try{ e.source && e.source.postMessage({ type: 'dbcoaching-ack', id: d.id }, e.origin); }catch(err){}
+  if(window.__appPret) dbcTraiterMessage(d); else window.__dbcQueue.push(d);
+});
+try{ if(window.opener && window.opener !== window) window.opener.postMessage({ type: 'tactileague-ready' }, DBCOACHING_ORIGIN); }catch(e){}
+/* Variante par adresse : …#exo=<JSON base64url {img:"https://…", meta:{…}}> (image accessible en ligne) */
+async function dbcImportDepuisAdresse(){
+  const h = location.hash || ''; if(!/^#exo=/i.test(h)) return;
+  let d; try{ let b = decodeURIComponent(h.slice(5)).replace(/-/g, '+').replace(/_/g, '/'); b += '='.repeat((4 - b.length % 4) % 4); d = JSON.parse(decodeURIComponent(escape(atob(b)))); }catch(e){ d = null; }
+  try{ history.replaceState(null, '', location.pathname + location.search); }catch(e){}
+  if(d && (d.img || d.image)) await dbcTraiterMessage({ type: 'dbcoaching-exo', id: 'hash' + Date.now(), image: d.image || d.img, meta: d.meta || {} });
 }
 
 /* ---------- Glisser-déposer des joueurs sur le terrain ---------- */
@@ -11172,6 +11332,11 @@ window.addEventListener('resize', updateFmHeaderHeight);
   await Promise.race([__startupSyncDone, new Promise(r => setTimeout(r, 12000))]); /* …puis traité après la synchro de démarrage */
   obsStartupFini = true;
   await traiterObservationsEnAttente();
+  window.__appPret = true;
+  await dbcImportDepuisAdresse();
+  /* si Tactileague est déjà ouvert et qu'un import arrive par l'adresse (…#exo=…), on le traite aussi sans recharger */
+  window.addEventListener('hashchange', () => { if(/^#exo=/i.test(location.hash || '')) dbcImportDepuisAdresse(); });
+  while(window.__dbcQueue.length) await dbcTraiterMessage(window.__dbcQueue.shift());
 })();
 </script>
 
