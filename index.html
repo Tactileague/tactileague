@@ -8424,6 +8424,7 @@ function observationPayload(m, effectif){
   titulaires.sort((a, b) => (isGk(b) ? 1 : 0) - (isGk(a) ? 1 : 0)); /* gardien en premier */
   const out = { v: 1, source: 'tactileague', matchId: m.id, adversaire: m.adversaire || '', joueurs: titulaires.concat(remplacants).map(build) };
   if(m.equipe) out.equipe = equipeLabel(m.equipe);
+  if(m.type === 'Tournoi' && Array.isArray(m.observations)) out.tournoi = { matchs: m.observations.map(o => ({ phase: o.phase || '', adversaire: o.adversaire || '', heure: o.heure || '', fait: !o.prevu })) };
   const d = String(m.date || '').slice(0, 10);
   if(/^\d{4}-\d{2}-\d{2}$/.test(d)) out.date = d;
   const st = m.stats || {};
@@ -8763,6 +8764,7 @@ function tournoiNormaliser(m){
   return m.observations;
 }
 function obsAgreger(list, m){
+  list = list.filter(o => !o.prevu);
   const col = {}, jou = new Map();
   list.forEach(o => {
     (o.collectif || []).forEach(b => (b.criteres || []).forEach(c => { const ph = (col[b.phase] = col[b.phase] || {}); const x = (ph[c.nom] = ph[c.nom] || { p: 0, m: 0 }); x.p += c.p; x.m += c.m; }));
@@ -8786,22 +8788,59 @@ function obsAgreger(list, m){
     joueurs: [...jou.values()].map(J => ({ tid: J.tid, num: J.num, nom: J.nom, gk: J.gk, criteres: Object.keys(J.c).map(nom => ({ nom, p: J.c[nom].p, m: J.c[nom].m })) }))
   };
 }
+function tournoiMajVue(m){
+  const c = window.__currentMatch;
+  if(c && c.id === m.id){ c.observations = m.observations; c.tournoiTermine = m.tournoiTermine; if(m.observation) c.observation = m.observation; else delete c.observation; renderMatchViewerBody(c); }
+}
 async function tournoiAjouterObservation(data, m, d){
   const liste = tournoiNormaliser(m);
   const nouvelle = { ...construireObservation(d), oid: uid() };
-  const doublon = liste.find(o => o.adversaire === nouvelle.adversaire && JSON.stringify(o.score) === JSON.stringify(nouvelle.score) && o.date === nouvelle.date && JSON.stringify(o.collectif) === JSON.stringify(nouvelle.collectif) && JSON.stringify(o.joueurs) === JSON.stringify(nouvelle.joueurs));
+  const doublon = liste.find(o => !o.prevu && o.adversaire === nouvelle.adversaire && JSON.stringify(o.score) === JSON.stringify(nouvelle.score) && o.date === nouvelle.date && JSON.stringify(o.collectif) === JSON.stringify(nouvelle.collectif) && JSON.stringify(o.joueurs) === JSON.stringify(nouvelle.joueurs));
   if(doublon && !confirm('Un rapport identique est déjà enregistré dans ce tournoi' + (doublon.adversaire ? ' (contre ' + doublon.adversaire + ')' : '') + '.\nL\'ajouter quand même ?')) return;
   if(m.tournoiTermine && !confirm('Ce tournoi est marqué « terminé ». Ajouter ce rapport et recalculer le rapport général ?')) return;
+  /* le rapport est d'abord enregistré tel quel (rien ne peut se perdre) ; ensuite on le rattache à un match prévu */
+  const nom = obsNorm(nouvelle.adversaire || '');
+  const prevuIdent = nom ? liste.find(o => o.prevu && obsNorm(o.adversaire || '') === nom) : null;
   liste.push(nouvelle);
+  if(prevuIdent){ tournoiFusionner(m, nouvelle, prevuIdent); }
   if(m.tournoiTermine) await tournoiAppliquerGeneral(m);
   await saveData('match', data);
   if(typeof switchMainTab === 'function') switchMainTab('match');
   await openMatchViewer(m.id);
-  ouvrirTournoiObservations(m.id);
-  showSyncToast('Rapport ' + liste.length + ' du tournoi enregistré' + (nouvelle.adversaire ? ' (contre ' + nouvelle.adversaire + ')' : '') + '.');
+  const nbReels = liste.filter(o => !o.prevu).length;
+  showSyncToast('Rapport ' + nbReels + ' du tournoi enregistré' + (nouvelle.adversaire ? ' (contre ' + nouvelle.adversaire + ')' : '') + '.');
+  if(!prevuIdent && liste.some(o => o.prevu)) tournoiChoisirPrevu(m.id, nouvelle.oid);
+  else ouvrirTournoiObservations(m.id);
+}
+/* Le rapport prend la place du match prévu (phase, adversaire, heure du programme) */
+function tournoiFusionner(m, rapport, prevu){
+  rapport.phase = prevu.phase || rapport.phase || '';
+  if(prevu.adversaire) rapport.adversaire = prevu.adversaire;
+  if(prevu.heure) rapport.heure = prevu.heure;
+  const liste = m.observations; const i = liste.indexOf(prevu);
+  m.observations = liste.filter(o => o !== rapport);
+  const j = m.observations.indexOf(prevu); m.observations[j] = rapport;
+}
+async function tournoiChoisirPrevu(matchId, oid){
+  const { m } = await tournoiCharger(matchId); if(!m) return;
+  const liste = tournoiNormaliser(m), r = liste.find(o => o.oid === oid), prevus = liste.filter(o => o.prevu);
+  if(!r || !prevus.length){ ouvrirTournoiObservations(matchId); return; }
+  openModal(`
+    <div class="modal-header"><h2>🔗 À quel match du tournoi ?</h2><button class="modal-close" onclick="ouvrirTournoiObservations('${matchId}')">✕</button></div>
+    <div class="hint" style="margin-bottom:10px;">Rapport reçu${r.adversaire ? ' contre ' + escapeHtml(r.adversaire) : ''}${r.score ? ' (' + r.score[0] + ' – ' + r.score[1] + ')' : ''}. Choisissez le match du programme qui lui correspond :</div>
+    ${prevus.map(p => `<button class="btn-secondary" style="width:100%; margin-bottom:8px; text-align:left;" onclick="tournoiAssocier('${matchId}','${oid}','${p.oid}')">${escapeHtml(p.phase || 'Match')} · ${escapeHtml(p.adversaire || 'adversaire à définir')}${p.heure ? ' · ' + escapeHtml(p.heure) : ''}</button>`).join('')}
+    <button class="btn-secondary" style="width:100%; margin-top:6px;" onclick="ouvrirTournoiObservations('${matchId}')">➕ Aucun de ceux-ci : c'est un autre match</button>`);
+}
+async function tournoiAssocier(matchId, oid, pid){
+  const { data, m } = await tournoiCharger(matchId); if(!m) return;
+  const liste = tournoiNormaliser(m), r = liste.find(o => o.oid === oid), p = liste.find(o => o.oid === pid && o.prevu); if(!r || !p) return;
+  tournoiFusionner(m, r, p);
+  if(m.tournoiTermine) m.observation = obsAgreger(m.observations, m);
+  await saveData('match', data); tournoiMajVue(m);
+  ouvrirTournoiObservations(matchId);
 }
 async function tournoiAppliquerGeneral(m){
-  const liste = m.observations || [];
+  const liste = (m.observations || []).filter(o => !o.prevu);
   if(!liste.length){ delete m.observation; return; }
   m.observation = obsAgreger(liste, m);
   const effectif = await loadData('effectif');
@@ -8812,24 +8851,31 @@ async function tournoiCharger(matchId){
   return { data, m };
 }
 async function ouvrirTournoiObservations(matchId){
-  const { data, m } = await tournoiCharger(matchId); if(!m) return;
-  const liste = tournoiNormaliser(m);
+  const { m } = await tournoiCharger(matchId); if(!m) return;
+  const liste = tournoiNormaliser(m), reels = liste.filter(o => !o.prevu), prevus = liste.filter(o => o.prevu);
   const fmt = o => (o.score ? o.score[0] + ' – ' + o.score[1] : 'score ?');
-  const lignes = liste.map((o, i) => `
+  const lignes = liste.map((o, i) => o.prevu ? `
+    <div class="obs-bp-box" style="margin-bottom:8px; opacity:.9;">
+      <div class="obs-bp-title">Match ${i + 1} · ${escapeHtml(o.phase || 'À jouer')} · ${escapeHtml(o.adversaire || 'adversaire à définir')}${o.heure ? ' · ' + escapeHtml(o.heure) : ''}</div>
+      <div class="hint">⏳ Prévu au programme — pas encore de rapport d'observation.</div>
+      <div style="display:flex; gap:8px; margin-top:8px;"><button class="btn-secondary" style="flex:1;" onclick="tournoiPrevuEditer('${matchId}','${o.oid}')">✏️ Modifier l'adversaire / la phase</button><button class="btn-danger-outline" style="flex:0 0 auto;" onclick="tournoiSupprimer('${matchId}','${o.oid}')">🗑️</button></div>
+    </div>` : `
     <div class="obs-bp-box" style="margin-bottom:8px;">
-      <div class="obs-bp-title">Match ${i + 1}${o.adversaire ? ' · ' + escapeHtml(o.adversaire) : ''} · ${escapeHtml(fmt(o))}</div>
+      <div class="obs-bp-title">Match ${i + 1}${o.phase ? ' · ' + escapeHtml(o.phase) : ''}${o.adversaire ? ' · ' + escapeHtml(o.adversaire) : ''} · ${escapeHtml(fmt(o))}</div>
       <div class="hint">${o.date ? escapeHtml(formatDate(o.date)) + ' · ' : ''}Observateur : ${escapeHtml(o.observateur || '—')} · reçu le ${escapeHtml(formatDateTime(o.recu))}</div>
-      <div style="display:flex; gap:8px; margin-top:8px;"><button class="btn-secondary" style="flex:1;" onclick="tournoiVoir('${matchId}','${o.oid}')">📋 Voir le rapport</button><button class="btn-secondary" style="flex:0 0 auto;" onclick="tournoiEditer('${matchId}','${o.oid}')" title="Modifier l'équipe affrontée et le score">✏️</button><button class="btn-danger-outline" style="flex:0 0 auto;" onclick="tournoiSupprimer('${matchId}','${o.oid}')">🗑️</button></div>
+      <div style="display:flex; gap:8px; margin-top:8px;"><button class="btn-secondary" style="flex:1;" onclick="tournoiVoir('${matchId}','${o.oid}')">📋 Voir le rapport</button><button class="btn-secondary" style="flex:0 0 auto;" onclick="tournoiEditer('${matchId}','${o.oid}')" title="Modifier l'équipe affrontée, la phase et le score">✏️</button>${prevus.length ? `<button class="btn-secondary" style="flex:0 0 auto;" onclick="tournoiChoisirPrevu('${matchId}','${o.oid}')" title="Associer à un match du programme">🔗</button>` : ''}<button class="btn-danger-outline" style="flex:0 0 auto;" onclick="tournoiSupprimer('${matchId}','${o.oid}')">🗑️</button></div>
     </div>`).join('');
   openModal(`
-    <div class="modal-header"><h2>🏆 Tournoi — rapports d'observation</h2><button class="modal-close" onclick="closeModal()">✕</button></div>
-    <div class="hint" style="margin-bottom:10px;">${liste.length} rapport${liste.length > 1 ? 's' : ''} reçu${liste.length > 1 ? 's' : ''} · ${m.tournoiTermine ? '✅ Tournoi terminé : le rapport général est compté dans Data perf.' : '⏳ En cours : le rapport général n\'est compté dans Data perf qu\'à la fin du tournoi.'}</div>
-    ${liste.length ? `<div class="hint" style="margin-bottom:10px;"><strong>Équipes affrontées :</strong> ${escapeHtml(liste.map((o, i) => o.adversaire || ('Match ' + (i + 1) + ' (à renseigner)')).join(' · '))}</div>` : ''}
-    ${liste.length ? `<button class="btn-primary" style="width:100%; margin-bottom:12px;" onclick="tournoiVoirGeneral('${matchId}')">📊 Rapport général${m.tournoiTermine ? '' : ' en cours'}</button>` : ''}
-    ${lignes || '<div class="empty-hint">Aucun rapport reçu pour l\'instant. Utilisez « 👁️ Observation » pour chaque match du tournoi, puis « Envoyer à Tactileague » à la fin de chaque match : tous les rapports s\'ajoutent ici.</div>'}
-    ${liste.length ? (m.tournoiTermine
-      ? `<button class="btn-secondary" style="width:100%; margin-top:8px;" onclick="tournoiRouvrir('${matchId}')">↩ Rouvrir le tournoi (retirer le rapport général de Data perf)</button>`
-      : `<button class="btn-primary" style="width:100%; margin-top:8px; background:#16a34a;" onclick="tournoiTerminer('${matchId}')">🏁 Terminer le tournoi et calculer le rapport général</button>`) : ''}
+    <div class="modal-header"><h2>🏆 Tournoi — programme et rapports</h2><button class="modal-close" onclick="closeModal()">✕</button></div>
+    <div class="hint" style="margin-bottom:10px;">${reels.length} rapport${reels.length > 1 ? 's' : ''} reçu${reels.length > 1 ? 's' : ''}${prevus.length ? ' · ' + prevus.length + ' match' + (prevus.length > 1 ? 's' : '') + ' à jouer' : ''} · ${m.tournoiTermine ? '✅ Tournoi terminé : le rapport général est compté dans Data perf.' : '⏳ En cours : le rapport général n\'est compté dans Data perf qu\'à la fin du tournoi.'}</div>
+    ${liste.length ? `<div class="hint" style="margin-bottom:10px;"><strong>Équipes affrontées :</strong> ${escapeHtml(liste.map((o, i) => o.adversaire || ('Match ' + (i + 1) + ' (à définir)')).join(' · '))}</div>` : ''}
+    ${reels.length ? `<button class="btn-primary" style="width:100%; margin-bottom:12px;" onclick="tournoiVoirGeneral('${matchId}')">📊 Rapport général${m.tournoiTermine ? '' : ' en cours'}</button>` : ''}
+    ${lignes || '<div class="empty-hint">Aucun match au programme et aucun rapport reçu. Ajoutez les matchs du tournoi ci-dessous, ou envoyez les rapports depuis « 👁️ Observation » : tout s\'ajoute ici.</div>'}
+    <button class="btn-secondary" style="width:100%; margin-top:4px;" onclick="tournoiPrevuEditer('${matchId}', null)">➕ Ajouter un match du tournoi (programme)</button>
+    <div class="hint" style="margin:6px 0 0;">Phases à élimination ou de classement : ajoutez-les quand vous connaissez l'adversaire.</div>
+    ${reels.length ? (m.tournoiTermine
+      ? `<button class="btn-secondary" style="width:100%; margin-top:12px;" onclick="tournoiRouvrir('${matchId}')">↩ Rouvrir le tournoi (retirer le rapport général de Data perf)</button>`
+      : `<button class="btn-primary" style="width:100%; margin-top:12px; background:#16a34a;" onclick="tournoiTerminer('${matchId}')">🏁 Terminer le tournoi et calculer le rapport général</button>`) : ''}
     <button class="btn-secondary" style="width:100%; margin-top:8px;" onclick="closeModal()">Fermer</button>`);
 }
 async function tournoiVoir(matchId, oid){
@@ -8840,29 +8886,58 @@ async function tournoiVoir(matchId, oid){
 }
 async function tournoiVoirGeneral(matchId){
   const { m } = await tournoiCharger(matchId); if(!m) return;
-  const liste = tournoiNormaliser(m); if(!liste.length) return;
+  const liste = tournoiNormaliser(m).filter(o => !o.prevu); if(!liste.length) return;
   const g = obsAgreger(liste, m);
   ouvrirRapportObservation(matchId, g, { titre: m.tournoiTermine ? '📊 Rapport général du tournoi' : '📊 Rapport général en cours', sansBP: !m.tournoiTermine, sansSuppr: true, retourJs: `ouvrirTournoiObservations('${matchId}')` });
 }
 async function tournoiSupprimer(matchId, oid){
-  if(!confirm('Supprimer ce rapport du tournoi ? Cette action est irréversible.')) return;
   const { data, m } = await tournoiCharger(matchId); if(!m) return;
-  const liste = tournoiNormaliser(m); m.observations = liste.filter(o => o.oid !== oid);
-  if(m.tournoiTermine) await tournoiAppliquerGeneral(m);
-  if(!m.observations.length){ m.tournoiTermine = false; delete m.observation; }
-  await saveData('match', data);
-  if(window.__currentMatch && window.__currentMatch.id === matchId){ Object.assign(window.__currentMatch, { observations: m.observations, observation: m.observation, tournoiTermine: m.tournoiTermine }); if(!m.observation) delete window.__currentMatch.observation; renderMatchViewerBody(window.__currentMatch); }
+  const liste = tournoiNormaliser(m), cible = liste.find(o => o.oid === oid); if(!cible) return;
+  if(!confirm(cible.prevu ? 'Retirer ce match du programme du tournoi ?' : 'Supprimer ce rapport du tournoi ? Cette action est irréversible.')) return;
+  m.observations = liste.filter(o => o.oid !== oid);
+  const reels = m.observations.filter(o => !o.prevu);
+  if(m.tournoiTermine && !cible.prevu && reels.length) await tournoiAppliquerGeneral(m);
+  if(!reels.length){ m.tournoiTermine = false; delete m.observation; }
+  await saveData('match', data); tournoiMajVue(m);
   ouvrirTournoiObservations(matchId);
 }
-
-/* Modifier l'équipe affrontée, le score et la date d'un match du tournoi */
+const TOURNOI_PHASES = ['Phase de groupes', 'Huitième de finale', 'Quart de finale', 'Demi-finale', 'Finale', 'Match pour la 3e place', 'Match de classement', 'Poule de classement'];
+function tournoiPhaseDatalist(){ return `<datalist id="te-phases">${TOURNOI_PHASES.map(p => `<option value="${escapeHtml(p)}">`).join('')}</datalist>`; }
+/* Ajouter / modifier un match PRÉVU du programme (adversaire facultatif : on peut le renseigner plus tard) */
+async function tournoiPrevuEditer(matchId, oid){
+  const { m } = await tournoiCharger(matchId); if(!m) return;
+  const liste = tournoiNormaliser(m), p = oid ? liste.find(o => o.oid === oid) : null;
+  openModal(`
+    <div class="modal-header"><h2>${p ? '✏️ Match du programme' : '➕ Match du tournoi'}</h2><button class="modal-close" onclick="ouvrirTournoiObservations('${matchId}')">✕</button></div>
+    <label style="display:block; margin:6px 0 4px; font-size:13px;">Phase</label>
+    <input type="text" id="te-phase" list="te-phases" value="${escapeHtml(p ? p.phase || '' : (liste.length ? '' : 'Phase de groupes'))}" placeholder="Ex. Phase de groupes, Quart de finale…" style="width:100%; box-sizing:border-box; padding:10px;">${tournoiPhaseDatalist()}
+    <label style="display:block; margin:10px 0 4px; font-size:13px;">Équipe affrontée <span style="opacity:.7;">(laissez vide si pas encore connue)</span></label>
+    <input type="text" id="te-adv" value="${escapeHtml(p ? p.adversaire || '' : '')}" placeholder="Ex. FC Exemple" style="width:100%; box-sizing:border-box; padding:10px;">
+    <label style="display:block; margin:10px 0 4px; font-size:13px;">Heure <span style="opacity:.7;">(facultatif)</span></label>
+    <input type="text" id="te-heure" value="${escapeHtml(p ? p.heure || '' : '')}" placeholder="Ex. 10h30" style="width:100%; box-sizing:border-box; padding:10px;">
+    <button class="btn-primary" style="width:100%; margin-top:14px;" onclick="tournoiPrevuSave('${matchId}', ${oid ? "'" + oid + "'" : 'null'})">💾 Enregistrer</button>
+    <button class="btn-secondary" style="width:100%; margin-top:8px;" onclick="ouvrirTournoiObservations('${matchId}')">Annuler</button>`);
+}
+async function tournoiPrevuSave(matchId, oid){
+  const { data, m } = await tournoiCharger(matchId); if(!m) return;
+  const liste = tournoiNormaliser(m);
+  const v = id => document.getElementById(id).value.trim().slice(0, 60);
+  const champs = { phase: v('te-phase'), adversaire: v('te-adv'), heure: v('te-heure') };
+  const p = oid ? liste.find(o => o.oid === oid) : null;
+  if(p) Object.assign(p, champs); else liste.push({ oid: uid(), prevu: true, ...champs });
+  await saveData('match', data); tournoiMajVue(m);
+  ouvrirTournoiObservations(matchId);
+}
+/* Modifier l'équipe affrontée, la phase, le score et la date d'un match du tournoi déjà observé */
 async function tournoiEditer(matchId, oid){
   const { m } = await tournoiCharger(matchId); if(!m) return;
   const liste = tournoiNormaliser(m), i = liste.findIndex(o => o.oid === oid); if(i < 0) return;
   const o = liste[i];
   openModal(`
     <div class="modal-header"><h2>✏️ Match ${i + 1} du tournoi</h2><button class="modal-close" onclick="ouvrirTournoiObservations('${matchId}')">✕</button></div>
-    <label style="display:block; margin:6px 0 4px; font-size:13px;">Équipe affrontée</label>
+    <label style="display:block; margin:6px 0 4px; font-size:13px;">Phase</label>
+    <input type="text" id="te-phase" list="te-phases" value="${escapeHtml(o.phase || '')}" placeholder="Ex. Phase de groupes, Quart de finale…" style="width:100%; box-sizing:border-box; padding:10px;">${tournoiPhaseDatalist()}
+    <label style="display:block; margin:10px 0 4px; font-size:13px;">Équipe affrontée</label>
     <input type="text" id="te-adv" value="${escapeHtml(o.adversaire || '')}" placeholder="Ex. FC Exemple" style="width:100%; box-sizing:border-box; padding:10px;">
     <div style="display:flex; gap:10px; margin-top:10px;">
       <div style="flex:1;"><label style="display:block; margin-bottom:4px; font-size:13px;">Nos buts</label><input type="number" min="0" max="99" id="te-sn" value="${o.score ? o.score[0] : ''}" style="width:100%; box-sizing:border-box; padding:10px;"></div>
@@ -8876,19 +8951,19 @@ async function tournoiEditer(matchId, oid){
 async function tournoiEditerSave(matchId, oid){
   const { data, m } = await tournoiCharger(matchId); if(!m) return;
   const o = tournoiNormaliser(m).find(x => x.oid === oid); if(!o) return;
+  o.phase = document.getElementById('te-phase').value.trim().slice(0, 60);
   o.adversaire = document.getElementById('te-adv').value.trim().slice(0, 60);
   const sn = document.getElementById('te-sn').value, sa = document.getElementById('te-sa').value;
   const ok = v => v !== '' && Number.isInteger(+v) && +v >= 0 && +v < 100;
   o.score = (ok(sn) && ok(sa)) ? [+sn, +sa] : null;
   const d = document.getElementById('te-date').value; o.date = /^\d{4}-\d{2}-\d{2}$/.test(d) ? d : '';
-  if(m.tournoiTermine && m.observations.length) m.observation = obsAgreger(m.observations, m); /* met à jour les notes du rapport général, sans refaire les buts/passes */
-  await saveData('match', data);
-  if(window.__currentMatch && window.__currentMatch.id === matchId){ window.__currentMatch.observations = m.observations; if(m.observation) window.__currentMatch.observation = m.observation; }
+  if(m.tournoiTermine && m.observations.some(x => !x.prevu)) m.observation = obsAgreger(m.observations, m); /* met à jour les notes du rapport général, sans refaire les buts/passes */
+  await saveData('match', data); tournoiMajVue(m);
   ouvrirTournoiObservations(matchId);
 }
 async function tournoiTerminer(matchId){
   const { data, m } = await tournoiCharger(matchId); if(!m) return;
-  const liste = tournoiNormaliser(m); if(!liste.length) return;
+  const liste = tournoiNormaliser(m).filter(o => !o.prevu); if(!liste.length) return;
   if(!confirm('Terminer le tournoi ?\nLe rapport général (' + liste.length + ' match' + (liste.length > 1 ? 's' : '') + ') sera calculé, compté dans Data perf et les buts / passes décisives seront reportés dans la fiche du match.\nVous pourrez rouvrir le tournoi ensuite.')) return;
   m.tournoiTermine = true;
   await tournoiAppliquerGeneral(m);
@@ -8980,7 +9055,7 @@ function renderMatchViewerBody(m){
       <button class="btn-secondary" style="width:auto; padding:0 18px; white-space:nowrap;" onclick="ouvrirChoixCouleurMaillot('${m.id}')" title="Couleur du maillot">⚙️ Paramètres</button>
       <a class="btn-ai" style="grid-column:1 / -1; white-space:nowrap; text-decoration:none; box-sizing:border-box;" href="https://dbcoaching1985.github.io/obsmatch/" target="_blank" rel="noopener noreferrer" onclick="this.href = observationUrlForCurrentMatch()" title="Ouvrir le site d'observation avec les infos de ce match (adversaire, date, joueurs et numéros) dans un nouvel onglet">👁️ Observation</a>
       ${m.type === 'Tournoi'
-        ? `<button class="btn-secondary" style="grid-column:1 / -1; white-space:nowrap;" onclick="ouvrirTournoiObservations('${m.id}')" title="Rapports d'observation de chaque match du tournoi et rapport général">🏆 Rapports du tournoi (${(m.observations || (m.observation ? [m.observation] : [])).length})${m.tournoiTermine ? ' ✓' : ''}</button>`
+        ? `<button class="btn-secondary" style="grid-column:1 / -1; white-space:nowrap;" onclick="ouvrirTournoiObservations('${m.id}')" title="Rapports d'observation de chaque match du tournoi et rapport général">🏆 Rapports du tournoi (${(m.observations ? m.observations.filter(o => !o.prevu) : (m.observation ? [m.observation] : [])).length})${m.tournoiTermine ? ' ✓' : ''}</button>`
         : `<button class="btn-secondary" style="grid-column:1 / -1; white-space:nowrap;" onclick="ouvrirRapportObservation('${m.id}')" title="Voir le rapport reçu du site d'observation pour ce match">📋 Rapport d'observation${m.observation ? ' ✓' : ''}</button>`}
       <button class="btn-secondary" style="grid-column:1 / -1; white-space:nowrap;" onclick="ouvrirImportPdfObservation()" title="Secours : importer le PDF d'un rapport d'observation si la transmission automatique a échoué">📄 Importer un PDF d'observation</button>
     </div>
