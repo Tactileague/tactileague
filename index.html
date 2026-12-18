@@ -8819,11 +8819,12 @@ async function ouvrirTournoiObservations(matchId){
     <div class="obs-bp-box" style="margin-bottom:8px;">
       <div class="obs-bp-title">Match ${i + 1}${o.adversaire ? ' · ' + escapeHtml(o.adversaire) : ''} · ${escapeHtml(fmt(o))}</div>
       <div class="hint">${o.date ? escapeHtml(formatDate(o.date)) + ' · ' : ''}Observateur : ${escapeHtml(o.observateur || '—')} · reçu le ${escapeHtml(formatDateTime(o.recu))}</div>
-      <div style="display:flex; gap:8px; margin-top:8px;"><button class="btn-secondary" style="flex:1;" onclick="tournoiVoir('${matchId}','${o.oid}')">📋 Voir le rapport</button><button class="btn-danger-outline" style="flex:0 0 auto;" onclick="tournoiSupprimer('${matchId}','${o.oid}')">🗑️</button></div>
+      <div style="display:flex; gap:8px; margin-top:8px;"><button class="btn-secondary" style="flex:1;" onclick="tournoiVoir('${matchId}','${o.oid}')">📋 Voir le rapport</button><button class="btn-secondary" style="flex:0 0 auto;" onclick="tournoiEditer('${matchId}','${o.oid}')" title="Modifier l'équipe affrontée et le score">✏️</button><button class="btn-danger-outline" style="flex:0 0 auto;" onclick="tournoiSupprimer('${matchId}','${o.oid}')">🗑️</button></div>
     </div>`).join('');
   openModal(`
     <div class="modal-header"><h2>🏆 Tournoi — rapports d'observation</h2><button class="modal-close" onclick="closeModal()">✕</button></div>
     <div class="hint" style="margin-bottom:10px;">${liste.length} rapport${liste.length > 1 ? 's' : ''} reçu${liste.length > 1 ? 's' : ''} · ${m.tournoiTermine ? '✅ Tournoi terminé : le rapport général est compté dans Data perf.' : '⏳ En cours : le rapport général n\'est compté dans Data perf qu\'à la fin du tournoi.'}</div>
+    ${liste.length ? `<div class="hint" style="margin-bottom:10px;"><strong>Équipes affrontées :</strong> ${escapeHtml(liste.map((o, i) => o.adversaire || ('Match ' + (i + 1) + ' (à renseigner)')).join(' · '))}</div>` : ''}
     ${liste.length ? `<button class="btn-primary" style="width:100%; margin-bottom:12px;" onclick="tournoiVoirGeneral('${matchId}')">📊 Rapport général${m.tournoiTermine ? '' : ' en cours'}</button>` : ''}
     ${lignes || '<div class="empty-hint">Aucun rapport reçu pour l\'instant. Utilisez « 👁️ Observation » pour chaque match du tournoi, puis « Envoyer à Tactileague » à la fin de chaque match : tous les rapports s\'ajoutent ici.</div>'}
     ${liste.length ? (m.tournoiTermine
@@ -8851,6 +8852,38 @@ async function tournoiSupprimer(matchId, oid){
   if(!m.observations.length){ m.tournoiTermine = false; delete m.observation; }
   await saveData('match', data);
   if(window.__currentMatch && window.__currentMatch.id === matchId){ Object.assign(window.__currentMatch, { observations: m.observations, observation: m.observation, tournoiTermine: m.tournoiTermine }); if(!m.observation) delete window.__currentMatch.observation; renderMatchViewerBody(window.__currentMatch); }
+  ouvrirTournoiObservations(matchId);
+}
+
+/* Modifier l'équipe affrontée, le score et la date d'un match du tournoi */
+async function tournoiEditer(matchId, oid){
+  const { m } = await tournoiCharger(matchId); if(!m) return;
+  const liste = tournoiNormaliser(m), i = liste.findIndex(o => o.oid === oid); if(i < 0) return;
+  const o = liste[i];
+  openModal(`
+    <div class="modal-header"><h2>✏️ Match ${i + 1} du tournoi</h2><button class="modal-close" onclick="ouvrirTournoiObservations('${matchId}')">✕</button></div>
+    <label style="display:block; margin:6px 0 4px; font-size:13px;">Équipe affrontée</label>
+    <input type="text" id="te-adv" value="${escapeHtml(o.adversaire || '')}" placeholder="Ex. FC Exemple" style="width:100%; box-sizing:border-box; padding:10px;">
+    <div style="display:flex; gap:10px; margin-top:10px;">
+      <div style="flex:1;"><label style="display:block; margin-bottom:4px; font-size:13px;">Nos buts</label><input type="number" min="0" max="99" id="te-sn" value="${o.score ? o.score[0] : ''}" style="width:100%; box-sizing:border-box; padding:10px;"></div>
+      <div style="flex:1;"><label style="display:block; margin-bottom:4px; font-size:13px;">Leurs buts</label><input type="number" min="0" max="99" id="te-sa" value="${o.score ? o.score[1] : ''}" style="width:100%; box-sizing:border-box; padding:10px;"></div>
+    </div>
+    <label style="display:block; margin:10px 0 4px; font-size:13px;">Date</label>
+    <input type="date" id="te-date" value="${escapeHtml(o.date || '')}" style="width:100%; box-sizing:border-box; padding:10px;">
+    <button class="btn-primary" style="width:100%; margin-top:14px;" onclick="tournoiEditerSave('${matchId}','${oid}')">💾 Enregistrer</button>
+    <button class="btn-secondary" style="width:100%; margin-top:8px;" onclick="ouvrirTournoiObservations('${matchId}')">Annuler</button>`);
+}
+async function tournoiEditerSave(matchId, oid){
+  const { data, m } = await tournoiCharger(matchId); if(!m) return;
+  const o = tournoiNormaliser(m).find(x => x.oid === oid); if(!o) return;
+  o.adversaire = document.getElementById('te-adv').value.trim().slice(0, 60);
+  const sn = document.getElementById('te-sn').value, sa = document.getElementById('te-sa').value;
+  const ok = v => v !== '' && Number.isInteger(+v) && +v >= 0 && +v < 100;
+  o.score = (ok(sn) && ok(sa)) ? [+sn, +sa] : null;
+  const d = document.getElementById('te-date').value; o.date = /^\d{4}-\d{2}-\d{2}$/.test(d) ? d : '';
+  if(m.tournoiTermine && m.observations.length) m.observation = obsAgreger(m.observations, m); /* met à jour les notes du rapport général, sans refaire les buts/passes */
+  await saveData('match', data);
+  if(window.__currentMatch && window.__currentMatch.id === matchId){ window.__currentMatch.observations = m.observations; if(m.observation) window.__currentMatch.observation = m.observation; }
   ouvrirTournoiObservations(matchId);
 }
 async function tournoiTerminer(matchId){
