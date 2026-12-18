@@ -8503,7 +8503,7 @@ async function obsAttacherEtPurger(matchId, pendingId){
    Lit le texte du PDF du rapport (même structure que « 📋 Rapport d'observation » : Bilan total / Collectif par phase /
    Joueur par joueur / Notes), reconstruit un rapport au format du site d'observation, affiche un aperçu à vérifier,
    puis le rattache à un match par le même circuit fiabilisé que la transmission normale (file d'attente + choix du match). */
-function ouvrirImportPdfObservation(){ const i = document.getElementById('obs-pdf-file'); if(i){ i.value = ''; i.click(); } }
+function ouvrirImportPdfObservation(matchId){ window.__pdfCible = matchId || null; const i = document.getElementById('obs-pdf-file'); if(i){ i.value = ''; i.click(); } }
 async function obsLignesPdf(file){
   const pdfjsLib = await loadPdfJs();
   const pdf = await pdfjsLib.getDocument({ data: await file.arrayBuffer() }).promise;
@@ -8572,11 +8572,13 @@ async function importerPdfObservation(file){
     return;
   }
   window.__obsPdfEnAttente = d;
+  let cibleTxt = '';
+  if(window.__pdfCible){ try{ const ms = await loadData('match'); const mc = ms.find(x => x.id === window.__pdfCible); if(mc) cibleTxt = `<div class="obs-bp-box"><div class="obs-bp-title">Match visé</div><div class="obs-bp-row">${escapeHtml(mc.adversaire || 'Match')}${mc.date ? ' · ' + escapeHtml(formatDate(mc.date)) : ''}${mc.type === 'Tournoi' ? '<br>🏆 Tournoi : ce PDF sera ajouté comme un nouveau match du tournoi et recalculé dans le rapport général.' : ''}</div></div>`; }catch(e){} }
   const lignesJ = d.joueurs.map(j => `<div class="obs-bp-row">N° ${escapeHtml(j.num)} <strong>${escapeHtml(j.nom)}</strong>${j.gk ? ' (gardien)' : ''} : ${j.c.length} critère${j.c.length > 1 ? 's' : ''}</div>`).join('');
   const lignesC = Object.keys(d.collectif).map(ph => `<div class="obs-bp-row"><strong>${escapeHtml(ph)}</strong> : ${d.collectif[ph].length} critère${d.collectif[ph].length > 1 ? 's' : ''}</div>`).join('');
   openModal(`
     <div class="modal-header"><h2>📄 Rapport lu dans le PDF</h2><button class="modal-close" onclick="closeModal()">✕</button></div>
-    <div class="hint" style="margin-bottom:10px;">Vérifiez que ce qui a été lu correspond bien au PDF, puis choisissez le match à compléter.</div>
+    <div class="hint" style="margin-bottom:10px;">Vérifiez que ce qui a été lu correspond bien au PDF${window.__pdfCible ? '.' : ', puis choisissez le match à compléter.'}</div>${cibleTxt}
     <div class="obs-bp-box"><div class="obs-bp-title">Général</div>
       <div class="obs-bp-row">Observateur : ${escapeHtml(d.observateur || '–')}${d.date ? ' · Date : ' + escapeHtml(d.date) : ''}${d.adversaire ? ' · Adversaire : ' + escapeHtml(d.adversaire) : ''}${d.score ? ' · Score : ' + d.score[0] + '-' + d.score[1] : ''}</div></div>
     <div class="obs-bp-box"><div class="obs-bp-title">Collectif (${nbPh} phase${nbPh > 1 ? 's' : ''})</div>${lignesC || '<div class="empty-hint">Aucun comportement collectif lu.</div>'}</div>
@@ -8586,6 +8588,8 @@ async function importerPdfObservation(file){
 }
 async function confirmerImportPdfObservation(){
   const d = window.__obsPdfEnAttente; if(!d) return;
+  if(window.__pdfCible) d.matchId = window.__pdfCible; /* import lancé depuis un match précis : pas de choix de match */
+  window.__pdfCible = null;
   const p = await obsPendingGet(); p.push({ id: uid(), d, at: new Date().toISOString() }); await metaSet('__obs_pending', p);
   window.__obsPdfEnAttente = null;
   await traiterObservationsEnAttente();
@@ -8872,6 +8876,7 @@ async function ouvrirTournoiObservations(matchId){
     ${reels.length ? `<button class="btn-primary" style="width:100%; margin-bottom:12px;" onclick="tournoiVoirGeneral('${matchId}')">📊 Rapport général${m.tournoiTermine ? '' : ' en cours'}</button>` : ''}
     ${lignes || '<div class="empty-hint">Aucun match au programme et aucun rapport reçu. Ajoutez les matchs du tournoi ci-dessous, ou envoyez les rapports depuis « 👁️ Observation » : tout s\'ajoute ici.</div>'}
     <button class="btn-secondary" style="width:100%; margin-top:4px;" onclick="tournoiPrevuEditer('${matchId}', null)">➕ Ajouter un match du tournoi (programme)</button>
+    <button class="btn-secondary" style="width:100%; margin-top:8px;" onclick="ouvrirImportPdfObservation('${matchId}')">📄 Importer un PDF d'observation (nouveau match du tournoi)</button>
     <div class="hint" style="margin:6px 0 0;">Phases à élimination ou de classement : ajoutez-les quand vous connaissez l'adversaire.</div>
     ${reels.length ? (m.tournoiTermine
       ? `<button class="btn-secondary" style="width:100%; margin-top:12px;" onclick="tournoiRouvrir('${matchId}')">↩ Rouvrir le tournoi (retirer le rapport général de Data perf)</button>`
@@ -9057,7 +9062,7 @@ function renderMatchViewerBody(m){
       ${m.type === 'Tournoi'
         ? `<button class="btn-secondary" style="grid-column:1 / -1; white-space:nowrap;" onclick="ouvrirTournoiObservations('${m.id}')" title="Rapports d'observation de chaque match du tournoi et rapport général">🏆 Rapports du tournoi (${(m.observations ? m.observations.filter(o => !o.prevu) : (m.observation ? [m.observation] : [])).length})${m.tournoiTermine ? ' ✓' : ''}</button>`
         : `<button class="btn-secondary" style="grid-column:1 / -1; white-space:nowrap;" onclick="ouvrirRapportObservation('${m.id}')" title="Voir le rapport reçu du site d'observation pour ce match">📋 Rapport d'observation${m.observation ? ' ✓' : ''}</button>`}
-      <button class="btn-secondary" style="grid-column:1 / -1; white-space:nowrap;" onclick="ouvrirImportPdfObservation()" title="Secours : importer le PDF d'un rapport d'observation si la transmission automatique a échoué">📄 Importer un PDF d'observation</button>
+      <button class="btn-secondary" style="grid-column:1 / -1; white-space:nowrap;" onclick="ouvrirImportPdfObservation('${m.id}')" title="Importer le PDF d'un rapport d'observation dans ce match">📄 Importer un PDF d'observation${m.type === 'Tournoi' ? ' (ajouté au tournoi)' : ''}</button>
     </div>
 
     <div class="mv-columns">
