@@ -1161,6 +1161,18 @@
   .spad-b{ width:40px; height:40px; border:none; border-radius:10px; font-size:22px; font-weight:900; color:#fff; touch-action:manipulation; }
   .spad-b.p{ background:#16a34a; } .spad-b.m{ background:#dc2626; } .spad-b:active{ transform:scale(.92); filter:brightness(1.25); }
   .spad-st{ font-size:11.5px; margin-top:4px; color:#9db0d6; } .spad-st b{ font-size:13px; }
+  .spad-bar button.mic{ flex:0 0 17%; background:#7c3aed; padding:14px 4px; }
+  .spad-bar button.mic.on{ background:#dc2626; animation:spadpulse 1s infinite; }
+  @keyframes spadpulse{ 50%{ opacity:.55; } }
+  .spv-card{ background:#111a2e; border:1px solid #22304d; border-radius:12px; padding:10px 12px; margin-bottom:10px; }
+  .spv-card.valide{ border-color:#16a34a; } .spv-card.ignore{ opacity:.45; }
+  .spv-t{ font-size:14.5px; font-weight:700; } .spv-s{ font-size:11px; color:#7f94c4; margin:2px 0 8px; }
+  .spv-chips{ display:flex; flex-wrap:wrap; gap:6px; margin:6px 0; }
+  .spv-chip{ display:inline-flex; align-items:center; gap:5px; background:#16223b; border:1px solid #2c3d63; border-radius:999px; padding:6px 10px; font-size:12.5px; color:#dbe6ff; }
+  .spv-chip.on{ background:#2563eb; border-color:#2563eb; color:#fff; }
+  .spv-row{ display:flex; gap:8px; margin-top:8px; } .spv-row button{ flex:1; padding:10px; border:none; border-radius:10px; font-weight:800; color:#fff; background:#22304d; font-size:14px; }
+  .spv-row button.p{ background:#16a34a; } .spv-row button.m{ background:#dc2626; } .spv-row button.off{ background:#22304d; color:#9db0d6; }
+  .spv-ia{ font-size:12px; color:#9db0d6; margin-bottom:10px; }
   .spad-net{ font-size:11px; color:#9db0d6; margin-top:3px; line-height:1.35; }
   .spad-chip{ display:inline-block; padding:10px 18px; border-radius:10px; background:#e5e7eb; color:#111; font-weight:800; margin-right:8px; border:2px solid transparent; }
   .spad-chip.on{ background:#2563eb; color:#fff; }
@@ -8642,6 +8654,7 @@ async function reporterButsPassesManuel(matchId){
 }
 async function attacherObservation(matchId, d){
   const data = await loadData('match'); const m = data.find(x => x.id === matchId); if(!m) return;
+  if(m.type === 'Tournoi'){ await tournoiAjouterObservation(data, m, d); return; }
   if(m.observation && !confirm('Ce match a déjà un rapport d\'observation (reçu le ' + formatDateTime(m.observation.recu) + '). Le remplacer par le nouveau ?')) return;
   m.observation = construireObservation(d);
   const effectifObs = await loadData('effectif');
@@ -8683,10 +8696,11 @@ function obsBlockHtml(titre, criteres, joueur){
       <tr class="tot"><td>Total évalué</td><td>${P}</td><td>${M}</td><td>${tot.total}</td><td>${tot.reussite}</td><td>${tot.erreur}</td></tr></table></div>`;
   return { P, M, html };
 }
-function ouvrirRapportObservation(matchId){
+function ouvrirRapportObservation(matchId, obsOverride, opts){
+  opts = opts || {};
   const m = (window.__currentMatch && window.__currentMatch.id === matchId) ? window.__currentMatch : null;
   const finish = async mm => {
-    const o = mm && mm.observation;
+    const o = obsOverride || (mm && mm.observation);
     if(!o){ alert("Aucun rapport d'observation reçu pour ce match.\nUtilisez « 👁️ Observation », observez le match, puis appuyez sur « Envoyer à Tactileague » à la fin."); return; }
     const bp = obsButsPasses(o, await loadData('effectif'), mm);
     const bpHtml = (bp.lignes.length || bp.inconnus.length)
@@ -8702,23 +8716,23 @@ function ouvrirRapportObservation(matchId){
     const count = label => (o.joueurs || []).reduce((n, j) => n + (j.gk === (label === 'But pris') ? ((j.criteres.find(c => c.nom === label) || { p: 0 }).p) : 0), 0);
     const score = o.score ? `${escapeHtml(o.equipe || 'Notre équipe')} <strong>${o.score[0]} – ${o.score[1]}</strong> ${escapeHtml(o.adversaire || mm.adversaire || 'Adversaire')}` : escapeHtml((o.equipe || 'Notre équipe') + ' – ' + (o.adversaire || mm.adversaire || 'Adversaire'));
     openModal(`
-      <div class="modal-header"><h2>📋 Rapport d'observation</h2><button class="modal-close" onclick="closeModal()">✕</button></div>
+      <div class="modal-header"><h2>${escapeHtml(opts.titre || "📋 Rapport d'observation")}</h2><button class="modal-close" onclick="closeModal()">✕</button></div>
       <div class="obs-head">${score}</div>
       <div class="hint" style="margin-bottom:12px;">${o.date ? 'Date : ' + escapeHtml(formatDate(o.date)) + ' · ' : ''}Durée : ${escapeHtml(o.duree || '—')} · Observateur : ${escapeHtml(o.observateur || 'non renseigné')}<br>Reçu le ${escapeHtml(formatDateTime(o.recu))}</div>
       <div class="obs-block-title">Bilan total</div>
       <div class="obs-table-wrap"><table class="obs-table"><tr><th>Critère</th><th>+</th><th>−</th><th>Total</th><th>Réussite</th><th>Erreur</th></tr>
         ${bilan('Collectif', tp, tm)}${bilan('Individuel', pp, pm)}${bilan('Ensemble des évaluations', tp + pp, tm + pm)}</table></div>
       <div class="hint" style="margin:8px 0 10px;">Buts notés aux joueurs : ${count('But')} · Passes décisives : ${count('Passes décisives')} · Buts pris : ${count('But pris')}</div>
-      <div class="obs-bp-box"><div class="obs-bp-title">⚽ Buteurs et passeurs → fiche du match</div>${bpHtml}
-        <button type="button" class="btn-secondary" style="width:100%; margin-top:8px;" onclick="closeModal(); reporterButsPassesManuel('${mm.id}')">↻ Reporter les buts et passes dans la fiche du match</button></div>
+      ${opts.sansBP ? '' : `<div class="obs-bp-box"><div class="obs-bp-title">⚽ Buteurs et passeurs → fiche du match</div>${bpHtml}
+        <button type="button" class="btn-secondary" style="width:100%; margin-top:8px;" onclick="closeModal(); reporterButsPassesManuel('${mm.id}')">↻ Reporter les buts et passes dans la fiche du match</button></div>`}
       <div class="obs-section">Collectif</div>
       ${colBlocks.length ? colBlocks.map(b => b.html).join('') : '<div class="empty-hint">Aucun comportement collectif noté.</div>'}
       <div class="obs-section">Joueur par joueur</div>
       ${joueurBlocks.length ? joueurBlocks.map(b => b.html).join('') : '<div class="empty-hint">Aucun joueur nommé ou évalué.</div>'}
       <div class="obs-section">Notes</div>
       <div class="obs-notes">${o.notes ? escapeHtml(o.notes).replace(/\n/g, '<br>') : 'Aucune note.'}</div>
-      <button class="btn-danger-outline" style="width:100%; margin-top:16px;" onclick="supprimerObservation('${mm.id}')">🗑️ Supprimer ce rapport</button>
-      <button class="btn-secondary" style="width:100%; margin-top:8px;" onclick="closeModal()">Fermer</button>`);
+      ${opts.sansSuppr ? '' : `<button class="btn-danger-outline" style="width:100%; margin-top:16px;" onclick="${opts.supprimerJs || `supprimerObservation('${mm.id}')`}">🗑️ Supprimer ce rapport</button>`}
+      <button class="btn-secondary" style="width:100%; margin-top:8px;" onclick="${opts.retourJs || 'closeModal()'}">${opts.retourJs ? '‹ Retour au tournoi' : 'Fermer'}</button>`);
   };
   if(m){ finish(m); return; }
   loadData('match').then(data => finish(data.find(x => x.id === matchId)));
@@ -8732,6 +8746,132 @@ async function supprimerObservation(matchId){
   closeModal();
 }
 window.addEventListener('hashchange', importObservationFromHash);
+
+/* =========================================================
+   TOURNOIS : un seul match dans Tactileague, plusieurs observations (une par match du tournoi)
+   • m.observations = liste des rapports reçus, un par rencontre (consultables à tout moment).
+   • Rapport général = addition de tous les rapports (+ et − cumulés, joueur par joueur). « En cours » tant que le tournoi n'est pas terminé.
+   • À « Terminer le tournoi » : le rapport général devient m.observation → seul moment où il entre dans Data perf et dans
+     les buts/passes de la fiche du match. Avant, le tournoi n'est donc pas compté « à moitié ».
+   ========================================================= */
+function tournoiNormaliser(m){
+  if(!Array.isArray(m.observations)){
+    m.observations = m.observation ? [{ ...m.observation, oid: uid() }] : [];
+    if(m.observation) m.tournoiTermine = true; /* ancien rapport unique : déjà compté, le tournoi reste « terminé » */
+  }
+  m.observations.forEach(o => { if(!o.oid) o.oid = uid(); });
+  return m.observations;
+}
+function obsAgreger(list, m){
+  const col = {}, jou = new Map();
+  list.forEach(o => {
+    (o.collectif || []).forEach(b => (b.criteres || []).forEach(c => { const ph = (col[b.phase] = col[b.phase] || {}); const x = (ph[c.nom] = ph[c.nom] || { p: 0, m: 0 }); x.p += c.p; x.m += c.m; }));
+    (o.joueurs || []).forEach(j => {
+      const key = j.tid ? 't:' + j.tid : 'n:' + obsNorm(j.nom || ('n' + j.num));
+      let J = jou.get(key); if(!J){ J = { tid: j.tid || '', num: j.num || '', nom: j.nom || '', gk: false, c: {} }; jou.set(key, J); }
+      if(j.gk) J.gk = true;
+      (j.criteres || []).forEach(c => { const x = (J.c[c.nom] = J.c[c.nom] || { p: 0, m: 0 }); x.p += c.p; x.m += c.m; });
+    });
+  });
+  const dates = list.map(o => o.date).filter(Boolean).sort();
+  const durees = list.map(o => parseInt(o.duree, 10)).filter(n => Number.isFinite(n));
+  const obsrv = [...new Set(list.map(o => o.observateur).filter(Boolean))];
+  return {
+    v: 1, agrege: true, nb: list.length, recu: list.map(o => o.recu).filter(Boolean).sort().pop() || new Date().toISOString(),
+    observateur: obsrv.join(', ').slice(0, 60), duree: durees.length === list.length && durees.length ? String(durees.reduce((a, b) => a + b, 0)) : '',
+    equipe: (list.find(o => o.equipe) || {}).equipe || '', adversaire: 'Tournoi — ' + list.length + ' match' + (list.length > 1 ? 's' : ''),
+    date: dates[0] || '', score: null,
+    notes: list.map((o, i) => (o.notes ? 'Match ' + (i + 1) + (o.adversaire ? ' (' + o.adversaire + ')' : '') + ' : ' + o.notes : '')).filter(Boolean).join('\n').slice(0, 3000),
+    collectif: Object.keys(col).map(ph => ({ phase: ph, criteres: Object.keys(col[ph]).map(nom => ({ nom, p: col[ph][nom].p, m: col[ph][nom].m })) })),
+    joueurs: [...jou.values()].map(J => ({ tid: J.tid, num: J.num, nom: J.nom, gk: J.gk, criteres: Object.keys(J.c).map(nom => ({ nom, p: J.c[nom].p, m: J.c[nom].m })) }))
+  };
+}
+async function tournoiAjouterObservation(data, m, d){
+  const liste = tournoiNormaliser(m);
+  const nouvelle = { ...construireObservation(d), oid: uid() };
+  const doublon = liste.find(o => o.adversaire === nouvelle.adversaire && JSON.stringify(o.score) === JSON.stringify(nouvelle.score) && o.date === nouvelle.date && JSON.stringify(o.collectif) === JSON.stringify(nouvelle.collectif) && JSON.stringify(o.joueurs) === JSON.stringify(nouvelle.joueurs));
+  if(doublon && !confirm('Un rapport identique est déjà enregistré dans ce tournoi' + (doublon.adversaire ? ' (contre ' + doublon.adversaire + ')' : '') + '.\nL\'ajouter quand même ?')) return;
+  if(m.tournoiTermine && !confirm('Ce tournoi est marqué « terminé ». Ajouter ce rapport et recalculer le rapport général ?')) return;
+  liste.push(nouvelle);
+  if(m.tournoiTermine) await tournoiAppliquerGeneral(m);
+  await saveData('match', data);
+  if(typeof switchMainTab === 'function') switchMainTab('match');
+  await openMatchViewer(m.id);
+  ouvrirTournoiObservations(m.id);
+  showSyncToast('Rapport ' + liste.length + ' du tournoi enregistré' + (nouvelle.adversaire ? ' (contre ' + nouvelle.adversaire + ')' : '') + '.');
+}
+async function tournoiAppliquerGeneral(m){
+  const liste = m.observations || [];
+  if(!liste.length){ delete m.observation; return; }
+  m.observation = obsAgreger(liste, m);
+  const effectif = await loadData('effectif');
+  appliquerButsPassesObservation(m, m.observation, effectif);
+}
+async function tournoiCharger(matchId){
+  const data = await loadData('match'); const m = data.find(x => x.id === matchId);
+  return { data, m };
+}
+async function ouvrirTournoiObservations(matchId){
+  const { data, m } = await tournoiCharger(matchId); if(!m) return;
+  const liste = tournoiNormaliser(m);
+  const fmt = o => (o.score ? o.score[0] + ' – ' + o.score[1] : 'score ?');
+  const lignes = liste.map((o, i) => `
+    <div class="obs-bp-box" style="margin-bottom:8px;">
+      <div class="obs-bp-title">Match ${i + 1}${o.adversaire ? ' · ' + escapeHtml(o.adversaire) : ''} · ${escapeHtml(fmt(o))}</div>
+      <div class="hint">${o.date ? escapeHtml(formatDate(o.date)) + ' · ' : ''}Observateur : ${escapeHtml(o.observateur || '—')} · reçu le ${escapeHtml(formatDateTime(o.recu))}</div>
+      <div style="display:flex; gap:8px; margin-top:8px;"><button class="btn-secondary" style="flex:1;" onclick="tournoiVoir('${matchId}','${o.oid}')">📋 Voir le rapport</button><button class="btn-danger-outline" style="flex:0 0 auto;" onclick="tournoiSupprimer('${matchId}','${o.oid}')">🗑️</button></div>
+    </div>`).join('');
+  openModal(`
+    <div class="modal-header"><h2>🏆 Tournoi — rapports d'observation</h2><button class="modal-close" onclick="closeModal()">✕</button></div>
+    <div class="hint" style="margin-bottom:10px;">${liste.length} rapport${liste.length > 1 ? 's' : ''} reçu${liste.length > 1 ? 's' : ''} · ${m.tournoiTermine ? '✅ Tournoi terminé : le rapport général est compté dans Data perf.' : '⏳ En cours : le rapport général n\'est compté dans Data perf qu\'à la fin du tournoi.'}</div>
+    ${liste.length ? `<button class="btn-primary" style="width:100%; margin-bottom:12px;" onclick="tournoiVoirGeneral('${matchId}')">📊 Rapport général${m.tournoiTermine ? '' : ' en cours'}</button>` : ''}
+    ${lignes || '<div class="empty-hint">Aucun rapport reçu pour l\'instant. Utilisez « 👁️ Observation » pour chaque match du tournoi, puis « Envoyer à Tactileague » à la fin de chaque match : tous les rapports s\'ajoutent ici.</div>'}
+    ${liste.length ? (m.tournoiTermine
+      ? `<button class="btn-secondary" style="width:100%; margin-top:8px;" onclick="tournoiRouvrir('${matchId}')">↩ Rouvrir le tournoi (retirer le rapport général de Data perf)</button>`
+      : `<button class="btn-primary" style="width:100%; margin-top:8px; background:#16a34a;" onclick="tournoiTerminer('${matchId}')">🏁 Terminer le tournoi et calculer le rapport général</button>`) : ''}
+    <button class="btn-secondary" style="width:100%; margin-top:8px;" onclick="closeModal()">Fermer</button>`);
+}
+async function tournoiVoir(matchId, oid){
+  const { m } = await tournoiCharger(matchId); if(!m) return;
+  const liste = tournoiNormaliser(m), i = liste.findIndex(o => o.oid === oid); if(i < 0) return;
+  const o = liste[i];
+  ouvrirRapportObservation(matchId, o, { titre: '📋 Match ' + (i + 1) + ' du tournoi' + (o.adversaire ? ' · ' + o.adversaire : ''), sansBP: true, supprimerJs: `tournoiSupprimer('${matchId}','${oid}')`, retourJs: `ouvrirTournoiObservations('${matchId}')` });
+}
+async function tournoiVoirGeneral(matchId){
+  const { m } = await tournoiCharger(matchId); if(!m) return;
+  const liste = tournoiNormaliser(m); if(!liste.length) return;
+  const g = obsAgreger(liste, m);
+  ouvrirRapportObservation(matchId, g, { titre: m.tournoiTermine ? '📊 Rapport général du tournoi' : '📊 Rapport général en cours', sansBP: !m.tournoiTermine, sansSuppr: true, retourJs: `ouvrirTournoiObservations('${matchId}')` });
+}
+async function tournoiSupprimer(matchId, oid){
+  if(!confirm('Supprimer ce rapport du tournoi ? Cette action est irréversible.')) return;
+  const { data, m } = await tournoiCharger(matchId); if(!m) return;
+  const liste = tournoiNormaliser(m); m.observations = liste.filter(o => o.oid !== oid);
+  if(m.tournoiTermine) await tournoiAppliquerGeneral(m);
+  if(!m.observations.length){ m.tournoiTermine = false; delete m.observation; }
+  await saveData('match', data);
+  if(window.__currentMatch && window.__currentMatch.id === matchId){ Object.assign(window.__currentMatch, { observations: m.observations, observation: m.observation, tournoiTermine: m.tournoiTermine }); if(!m.observation) delete window.__currentMatch.observation; renderMatchViewerBody(window.__currentMatch); }
+  ouvrirTournoiObservations(matchId);
+}
+async function tournoiTerminer(matchId){
+  const { data, m } = await tournoiCharger(matchId); if(!m) return;
+  const liste = tournoiNormaliser(m); if(!liste.length) return;
+  if(!confirm('Terminer le tournoi ?\nLe rapport général (' + liste.length + ' match' + (liste.length > 1 ? 's' : '') + ') sera calculé, compté dans Data perf et les buts / passes décisives seront reportés dans la fiche du match.\nVous pourrez rouvrir le tournoi ensuite.')) return;
+  m.tournoiTermine = true;
+  await tournoiAppliquerGeneral(m);
+  await saveData('match', data);
+  if(window.__currentMatch && window.__currentMatch.id === matchId){ Object.assign(window.__currentMatch, { observations: m.observations, observation: m.observation, tournoiTermine: true, stats: m.stats }); renderMatchViewerBody(window.__currentMatch); }
+  showSyncToast('Tournoi terminé : rapport général calculé.');
+  tournoiVoirGeneral(matchId);
+}
+async function tournoiRouvrir(matchId){
+  if(!confirm('Rouvrir le tournoi ? Le rapport général sera retiré de Data perf jusqu\'à ce que vous le terminiez à nouveau.')) return;
+  const { data, m } = await tournoiCharger(matchId); if(!m) return;
+  tournoiNormaliser(m); m.tournoiTermine = false; delete m.observation;
+  await saveData('match', data);
+  if(window.__currentMatch && window.__currentMatch.id === matchId){ window.__currentMatch.tournoiTermine = false; delete window.__currentMatch.observation; renderMatchViewerBody(window.__currentMatch); }
+  ouvrirTournoiObservations(matchId);
+}
 
 function renderMatchViewerBody(m){
   const convocation = m.convocation || [];
@@ -8806,7 +8946,9 @@ function renderMatchViewerBody(m){
       <button class="btn-ai" style="white-space:nowrap; min-width:0;" onclick="ouvrirSuiviDirect('${m.id}')">⏱️ Suivi en direct${m.live && m.live.termine ? ' (terminé)' : ''}</button>
       <button class="btn-secondary" style="width:auto; padding:0 18px; white-space:nowrap;" onclick="ouvrirChoixCouleurMaillot('${m.id}')" title="Couleur du maillot">⚙️ Paramètres</button>
       <a class="btn-ai" style="grid-column:1 / -1; white-space:nowrap; text-decoration:none; box-sizing:border-box;" href="https://dbcoaching1985.github.io/obsmatch/" target="_blank" rel="noopener noreferrer" onclick="this.href = observationUrlForCurrentMatch()" title="Ouvrir le site d'observation avec les infos de ce match (adversaire, date, joueurs et numéros) dans un nouvel onglet">👁️ Observation</a>
-      <button class="btn-secondary" style="grid-column:1 / -1; white-space:nowrap;" onclick="ouvrirRapportObservation('${m.id}')" title="Voir le rapport reçu du site d'observation pour ce match">📋 Rapport d'observation${m.observation ? ' ✓' : ''}</button>
+      ${m.type === 'Tournoi'
+        ? `<button class="btn-secondary" style="grid-column:1 / -1; white-space:nowrap;" onclick="ouvrirTournoiObservations('${m.id}')" title="Rapports d'observation de chaque match du tournoi et rapport général">🏆 Rapports du tournoi (${(m.observations || (m.observation ? [m.observation] : [])).length})${m.tournoiTermine ? ' ✓' : ''}</button>`
+        : `<button class="btn-secondary" style="grid-column:1 / -1; white-space:nowrap;" onclick="ouvrirRapportObservation('${m.id}')" title="Voir le rapport reçu du site d'observation pour ce match">📋 Rapport d'observation${m.observation ? ' ✓' : ''}</button>`}
       <button class="btn-secondary" style="grid-column:1 / -1; white-space:nowrap;" onclick="ouvrirImportPdfObservation()" title="Secours : importer le PDF d'un rapport d'observation si la transmission automatique a échoué">📄 Importer un PDF d'observation</button>
     </div>
 
@@ -10069,9 +10211,11 @@ async function padPresetSave(){
 /* ----- Écran du pad ----- */
 function padRender(){
   const P = window.__spad; if(!P) return;
+  P.voix = P.voix || [];
+  if(P.step === 'voix'){ padVoixRender(); return; }
   const el = padEl(); el.classList.add('show'); document.body.style.overflow = 'hidden';
   const ex = P.exos[P.cur], last = P.cur === P.exos.length - 1;
-  const top = `<div class="spad-top"><div><div class="spad-t1">🎛️ Pad ${P.pad} · ${escapeHtml(P.titre)}</div><div class="spad-t2">Exercice ${P.cur + 1}/${P.exos.length} · ${escapeHtml(ex.titre)} · ${P.joueurs.length} joueurs</div><div class="spad-net"><span id="spad-sync"></span><br><span id="spad-autre"></span></div></div><button class="spad-x" onclick="padQuitter()">✕</button></div>`;
+  const top = `<div class="spad-top"><div><div class="spad-t1">🎛️ Pad ${P.pad} · ${escapeHtml(P.titre)}</div><div class="spad-t2">Exercice ${P.cur + 1}/${P.exos.length} · ${escapeHtml(ex.titre)} · ${P.joueurs.length} joueurs</div><div class="spad-net"><span id="spad-sync"></span><br><span id="spad-autre"></span></div><div class="spad-net" id="spad-voix" onclick="padVoixRevue()" style="cursor:pointer; color:#c4b5fd;"></div></div><button class="spad-x" onclick="padQuitter()">✕</button></div>`;
   if(P.step === 'config'){
     el.innerHTML = top + `<div class="spad-body">
       <div style="font-size:14px; color:#c9d6f2;">Choisissez les <strong>4 T.I.P.S</strong> sur lesquels évaluer les joueurs de votre groupe pendant cet exercice (⭐ = qualités prioritaires U11).</div>
@@ -10082,8 +10226,8 @@ function padRender(){
   const lignes = P.joueurs.map((j, ji) => `<tr><td>${j.numero != null ? '#' + j.numero + ' ' : ''}${escapeHtml(j.nom)}</td>${ex.tips.map((t, ti) => `
     <td><div class="spad-cell"><button class="spad-b p" onclick="padTap(${ji},${ti},'p')">✓</button><button class="spad-b m" onclick="padTap(${ji},${ti},'m')">✗</button></div><div class="spad-st" id="spc-${ji}-${ti}">${padStatHtml((ex.tally[j.id] || [])[ti])}</div></td>`).join('')}</tr>`).join('');
   el.innerHTML = top + `<div class="spad-body"><table class="spad-t"><thead><tr><th>Joueur</th>${ex.tips.map(t => `<th>${escapeHtml(t.label)}<span class="c">${escapeHtml(t.catLabel || '')}</span></th>`).join('')}</tr></thead><tbody>${lignes}</tbody></table></div>
-    <div class="spad-bar"><button class="sec" style="flex:0 0 30%;" onclick="padAnnuler()">↶ Annuler</button>${padNbActions(ex) === 0 ? '<button class="sec" style="flex:0 0 15%;" onclick="padReconfig()" title="Changer les T.I.P.S de cet exercice">⚙️</button>' : ''}<button class="${last ? 'fin' : ''}" onclick="padSuivant()">${last ? '🏁 Terminer mon pad' : 'Suivant ▶'}</button></div>`;
-  padMajBadge();
+    <div class="spad-bar"><button class="sec" style="flex:0 0 24%;" onclick="padAnnuler()">↶ Annuler</button><button class="mic${window.__padVoix && window.__padVoix.actif ? ' on' : ''}" id="spad-mic" onclick="padVoixToggle()" title="Dicter une phrase">🎤</button>${padNbActions(ex) === 0 ? '<button class="sec" style="flex:0 0 12%; padding:14px 2px;" onclick="padReconfig()" title="Changer les T.I.P.S de cet exercice">⚙️</button>' : ''}<button class="${last ? 'fin' : ''}" onclick="padSuivant()">${last ? '🏁 Terminer mon pad' : 'Suivant ▶'}</button></div>`;
+  padMajBadge(); padVoixIndicateur();
 }
 function padStatHtml(c){
   if(!c || (c.p + c.m) === 0) return '–';
@@ -10117,7 +10261,10 @@ function padAnnuler(){
 }
 function padSuivant(){
   const P = window.__spad; if(!P) return;
-  if(P.cur === P.exos.length - 1){ if(confirm('Terminer votre pad ?')) padTerminer(); return; }
+  if(P.cur === P.exos.length - 1){
+    if((P.voix || []).some(x => x.etat === 'attente')){ padVoixRevue(); return; } /* des phrases dictées attendent d'être validées */
+    if(confirm('Terminer votre pad ?')) padTerminer(); return;
+  }
   const prev = P.exos[P.cur].tips, pre = P.presetTips && P.presetTips[P.cur + 1];
   P.cur++;
   if(pre){ P.exos[P.cur].tips = pre.map(t => ({ ...t })); P.step = 'pad'; }
@@ -10129,6 +10276,189 @@ function padQuitter(){
   const P = window.__spad; if(!P) return;
   if(!confirm('Quitter le pad ? Votre progression est conservée et synchronisée : vous pourrez la reprendre avec « Évaluation des joueurs ».')) return;
   padSauver(); padPush(); padNetStop(); padFermerOverlay(); window.__spad = null;
+}
+
+
+/* ----- Mode vocal : chaque phrase dictée = un point, à valider à la fin ----- */
+const PADV_POS = ['bien', 'bon', 'bonne', 'bons', 'super', 'excellent', 'excellente', 'reussi', 'reussie', 'reussit', 'top', 'parfait', 'parfaite', 'belle', 'beau', 'bravo', 'juste', 'correct', 'correcte', 'efficace', 'propre', 'solide', 'malin', 'intelligent', 'rapide', 'gagne', 'bonne', 'ok'];
+const PADV_NEG = ['mal', 'mauvais', 'mauvaise', 'rate', 'ratee', 'rates', 'manque', 'manques', 'perdu', 'perd', 'faute', 'erreur', 'difficile', 'insuffisant', 'insuffisante', 'lent', 'lente', 'hesite', 'hesitant', 'faible', 'nul', 'nulle', 'moins'];
+const PADV_STOP = ['avec', 'dans', 'pour', 'plus', 'sans', 'les', 'des', 'une', 'sur', 'entre', 'apres', 'avant', 'quand', 'tres', 'bien', 'mal'];
+function padvLev(a, b){ const d = []; for(let i = 0; i <= a.length; i++){ d[i] = [i]; } for(let j = 1; j <= b.length; j++) d[0][j] = j; for(let i = 1; i <= a.length; i++) for(let j = 1; j <= b.length; j++) d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)); return d[a.length][b.length]; }
+const PADV_NB = { un: 1, une: 1, deux: 2, trois: 3, quatre: 4, cinq: 5, six: 6, sept: 7, huit: 8, neuf: 9, dix: 10, onze: 11, douze: 12, treize: 13, quatorze: 14, quinze: 15, seize: 16 };
+/* Analyse locale (instantanée, hors ligne) : joueur(s), T.I.P.S de l'exercice, réussi / raté */
+function padVoixParser(texte, exoIdx){
+  const P = window.__spad, ex = P.exos[exoIdx];
+  const n = obsNorm(texte), mots = n.split(' ').filter(Boolean);
+  /* joueurs : prénom/nom (tolérant aux erreurs de la reconnaissance vocale) ou « numéro 7 » */
+  const trouves = [];
+  P.joueurs.forEach((j, ji) => {
+    let score = 0;
+    obsNorm(j.nom).split(' ').filter(t => t.length >= 3).forEach(t => mots.forEach(w => {
+      if(w === t) score = Math.max(score, 3);
+      else if(w.length >= 4 && t.length >= 4 && (padvLev(w, t) <= 1 || ((w.startsWith(t) || t.startsWith(w)) && Math.abs(w.length - t.length) <= 2))) score = Math.max(score, 2);
+    }));
+    if(j.numero != null){
+      for(const mn of n.matchAll(/(?:numero|num|n|maillot|joueur|le)\s+(\d{1,2})\b|(?:numero|num|maillot|joueur)\s+([a-z]+)\b/g)){
+        const v = mn[1] ? parseInt(mn[1], 10) : PADV_NB[mn[2]]; if(v === Number(j.numero)) score = Math.max(score, 2);
+      }
+    }
+    if(score) trouves.push({ ji, score });
+  });
+  const best = trouves.length ? Math.max(...trouves.map(t => t.score)) : 0;
+  const jis = trouves.filter(t => t.score === best).map(t => t.ji);
+  /* T.I.P.S : mots-clés du libellé, critère n°, nom de la catégorie */
+  const stem = w => w.slice(0, 5);
+  const ms = mots.map(stem);
+  const scores = ex.tips.map(t => {
+    let sc = 0;
+    obsNorm(t.label).split(' ').filter(w => w.length >= 4 && !PADV_STOP.includes(w)).forEach(w => { if(ms.includes(stem(w))) sc += 2; });
+    const cat = obsNorm(t.catLabel || '').split(' ')[0]; if(cat && cat.length >= 4 && ms.includes(stem(cat))) sc += 1;
+    return sc;
+  });
+  const mc = /(?:critere|tips|t i p s)\s*(\d|[a-z]+)\b/.exec(n);
+  if(mc){ const v = /^\d$/.test(mc[1]) ? parseInt(mc[1], 10) : PADV_NB[mc[1]]; if(v >= 1 && v <= ex.tips.length) scores[v - 1] += 5; }
+  const tips = []; scores.forEach((sc, i) => { if(sc >= 2) tips.push(i); });
+  if(!tips.length) scores.forEach((sc, i) => { if(sc >= 1) tips.push(i); }); /* seule la catégorie est citée : on propose ses T.I.P.S */
+  /* résultat : mots positifs / négatifs, négation (« pas bien ») */
+  let pos = 0, neg = 0;
+  if(/\bun plus\b|\bplus un\b|\bplus\b$/.test(n) && !/\bplus de\b/.test(n)) pos++;
+  mots.forEach((w, i) => {
+    const nega = mots.slice(Math.max(0, i - 2), i).some(x => x === 'pas' || x === 'jamais');
+    if(PADV_POS.includes(w)) { if(nega) neg++; else pos++; }
+    else if(PADV_NEG.includes(w)) { if(nega) pos++; else neg++; }
+  });
+  if(!pos && !neg && /\bjamais\b/.test(n)) neg++;
+  const res = pos > neg ? 'p' : neg > pos ? 'm' : '';
+  return (jis.length ? jis : [-1]).map(ji => ({ ji, tips: tips.slice(), res }));
+}
+function padVoixIndicateur(){
+  const P = window.__spad, el = document.getElementById('spad-voix'); if(!P || !el) return;
+  const v = P.voix || [], att = v.filter(x => x.etat === 'attente').length;
+  el.textContent = v.length ? `🎤 ${v.length} phrase${v.length > 1 ? 's' : ''} · ${att} à valider — voir` : '';
+}
+function padVoixMicEtat(){ const b = document.getElementById('spad-mic'); if(b) b.classList.toggle('on', !!(window.__padVoix && window.__padVoix.actif)); }
+function padVoixToggle(){
+  const P = window.__spad; if(!P) return;
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if(!SR){ alert("La reconnaissance vocale n'est pas disponible dans ce navigateur (utilisez Chrome sur Android ou Safari sur iPhone)."); return; }
+  const V = window.__padVoix = window.__padVoix || { actif: false, rec: null };
+  if(V.actif && V.rec){ try{ V.rec.stop(); }catch(e){} return; } /* 2ᵉ appui = fin de la phrase */
+  const rec = new SR(); rec.lang = 'fr-FR'; rec.interimResults = false; rec.maxAlternatives = 1; rec.continuous = false;
+  let texte = '', erreur = '';
+  rec.onresult = e => { for(let i = e.resultIndex; i < e.results.length; i++) if(e.results[i].isFinal) texte += (texte ? ' ' : '') + e.results[i][0].transcript.trim(); };
+  rec.onerror = e => { erreur = e.error || 'erreur'; if(erreur === 'not-allowed' || erreur === 'service-not-allowed') alert("Le micro est refusé pour cette page : autorisez-le dans les réglages du navigateur."); };
+  rec.onend = () => { V.actif = false; padVoixMicEtat(); if(texte) padVoixAjouter(texte); else if(erreur !== 'not-allowed' && erreur !== 'service-not-allowed'){ const el = document.getElementById('spad-voix'); if(el){ el.textContent = '🎤 rien entendu, réessayez'; setTimeout(padVoixIndicateur, 2200); } } };
+  V.actif = true; V.rec = rec; padVoixMicEtat();
+  try{ rec.start(); }catch(e){ V.actif = false; padVoixMicEtat(); }
+}
+function padVoixAjouter(texte){
+  const P = window.__spad; if(!P) return;
+  P.voix = P.voix || [];
+  const sid = uid(), t = new Date().toISOString();
+  padVoixParser(texte, P.cur).forEach(pr => P.voix.push({ id: uid(), sid, exo: P.cur, texte, t, ji: pr.ji, tips: pr.tips, res: pr.res, etat: 'attente', edite: false, ia: false }));
+  padSauver(); padVoixIndicateur();
+  if(navigator.vibrate) try{ navigator.vibrate([15, 40, 15]); }catch(e){}
+  const el = document.getElementById('spad-voix'); if(el){ el.textContent = '✅ « ' + texte.slice(0, 60) + (texte.length > 60 ? '…' : '') + ' » enregistrée'; setTimeout(padVoixIndicateur, 2500); }
+}
+function padVoixRevue(){
+  const P = window.__spad; if(!P) return;
+  if(!(P.voix || []).length){ alert("Aucune phrase enregistrée pour l'instant."); return; }
+  if(P.step !== 'voix') P.stepAvant = P.step;
+  P.step = 'voix'; padRender(); padVoixIA();
+}
+function padVoixRetour(){ const P = window.__spad; if(!P) return; P.step = P.stepAvant || 'pad'; padRender(); }
+function padVoixRender(){
+  const P = window.__spad, el = padEl(); el.classList.add('show'); document.body.style.overflow = 'hidden';
+  const old = el.querySelector('.spad-body'), sc = old ? old.scrollTop : 0;
+  const att = P.voix.filter(x => x.etat === 'attente').length;
+  const cartes = P.voix.map(it => {
+    const ex = P.exos[it.exo], h = new Date(it.t).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+    const j = it.ji >= 0 ? P.joueurs[it.ji] : null;
+    const tl = it.tips.map(i => ex.tips[i] && ex.tips[i].label).filter(Boolean).join(', ');
+    if(it.etat === 'valide') return `<div class="spv-card valide"><div class="spv-t">✅ ${escapeHtml(j ? j.nom : '?')} · ${escapeHtml(tl)} · ${it.ap.res === 'p' ? '✓ réussi' : '✗ raté'}</div><div class="spv-s">« ${escapeHtml(it.texte)} » · ${h}</div><div class="spv-row"><button class="off" onclick="padVoixAnnulerValidation('${it.id}')">↩ Annuler la validation</button></div></div>`;
+    if(it.etat === 'ignore') return `<div class="spv-card ignore"><div class="spv-t">🗑 « ${escapeHtml(it.texte)} »</div><div class="spv-row"><button class="off" onclick="padVoixSet('${it.id}','etat','attente')">↩ Rétablir</button></div></div>`;
+    const complet = it.ji >= 0 && it.tips.length && it.res;
+    return `<div class="spv-card">
+      <div class="spv-t">« ${escapeHtml(it.texte)} »</div><div class="spv-s">Exercice ${it.exo + 1} · ${escapeHtml(ex.titre)} · ${h}${it.ia ? ' · ✨ IA' : ''}</div>
+      <select onchange="padVoixSet('${it.id}','ji',this.value)"><option value="-1">— Joueur à choisir —</option>${P.joueurs.map((p, i) => `<option value="${i}"${it.ji === i ? ' selected' : ''}>${p.numero != null ? '#' + p.numero + ' ' : ''}${escapeHtml(p.nom)}</option>`).join('')}</select>
+      <div class="spv-chips">${ex.tips.map((t, i) => `<span class="spv-chip${it.tips.includes(i) ? ' on' : ''}" onclick="padVoixTip('${it.id}',${i})">${escapeHtml(t.label)}</span>`).join('')}</div>
+      <div class="spv-row"><button class="${it.res === 'p' ? 'p' : 'off'}" onclick="padVoixSet('${it.id}','res','p')">✓ Réussi</button><button class="${it.res === 'm' ? 'm' : 'off'}" onclick="padVoixSet('${it.id}','res','m')">✗ Raté</button></div>
+      <div class="spv-row"><button class="${complet ? 'p' : 'off'}" onclick="padVoixValider('${it.id}')">✔ Valider ce point</button><button onclick="padVoixSet('${it.id}','etat','ignore')">🗑 Ignorer</button></div></div>`;
+  }).join('');
+  el.innerHTML = `<div class="spad-top"><div><div class="spad-t1">🎤 Phrases enregistrées · Pad ${P.pad}</div><div class="spad-t2">${att} à valider sur ${P.voix.length}</div></div><button class="spad-x" onclick="padVoixRetour()">✕</button></div>
+    <div class="spad-body"><div class="spv-ia" id="spv-ia"></div>${cartes}</div>
+    <div class="spad-bar"><button class="sec" onclick="padVoixRetour()">‹ Retour</button><button class="sec" style="flex:0 0 28%;" onclick="padVoixToutValider()">✔ Tout valider</button><button class="fin" onclick="padVoixTerminer()">🏁 Terminer</button></div>`;
+  const nb = el.querySelector('.spad-body'); if(nb) nb.scrollTop = sc;
+  const ia = document.getElementById('spv-ia'); if(ia && window.__padVoixIAtxt) ia.textContent = window.__padVoixIAtxt;
+}
+function padVoixSet(id, champ, val){
+  const P = window.__spad, it = P.voix.find(x => x.id === id); if(!it) return;
+  if(champ === 'ji') it.ji = parseInt(val, 10); else it[champ] = val;
+  it.edite = true; padSauver(); padVoixRender(); padVoixIndicateur();
+}
+function padVoixTip(id, i){ const P = window.__spad, it = P.voix.find(x => x.id === id); if(!it) return; const k = it.tips.indexOf(i); if(k >= 0) it.tips.splice(k, 1); else it.tips.push(i); it.edite = true; padSauver(); padVoixRender(); }
+function padVoixAppliquer(it, delta){
+  const P = window.__spad, ex = P.exos[it.exo], j = P.joueurs[it.ap.ji];
+  const arr = (ex.tally[j.id] = ex.tally[j.id] || ex.tips.map(() => ({ p: 0, m: 0 })));
+  it.ap.tips.forEach(ti => { if(arr[ti]) arr[ti][it.ap.res] = Math.max(0, arr[ti][it.ap.res] + delta); });
+}
+function padVoixValider(id, silencieux){
+  const P = window.__spad, it = P.voix.find(x => x.id === id); if(!it || it.etat !== 'attente') return false;
+  if(!(it.ji >= 0 && it.tips.length && it.res)){ if(!silencieux) alert('Choisissez le joueur, au moins un T.I.P.S et réussi / raté avant de valider.'); return false; }
+  it.ap = { ji: it.ji, tips: it.tips.slice(), res: it.res }; padVoixAppliquer(it, 1); it.etat = 'valide';
+  if(!silencieux){ padSauver(); padVoixRender(); padVoixIndicateur(); }
+  return true;
+}
+function padVoixAnnulerValidation(id){ const P = window.__spad, it = P.voix.find(x => x.id === id); if(!it || it.etat !== 'valide') return; padVoixAppliquer(it, -1); it.etat = 'attente'; padSauver(); padVoixRender(); padVoixIndicateur(); }
+function padVoixToutValider(){
+  const P = window.__spad; let n = 0, reste = 0;
+  P.voix.filter(x => x.etat === 'attente').forEach(it => { if(padVoixValider(it.id, true)) n++; else reste++; });
+  padSauver(); padVoixRender(); padVoixIndicateur();
+  if(reste) alert(`${n} point${n > 1 ? 's' : ''} validé${n > 1 ? 's' : ''}. ${reste} phrase${reste > 1 ? 's' : ''} incomplète${reste > 1 ? 's' : ''} (joueur, T.I.P.S ou réussi/raté manquant) : complétez-les ou ignorez-les.`);
+}
+function padVoixTerminer(){
+  const P = window.__spad, att = P.voix.filter(x => x.etat === 'attente').length;
+  if(att && !confirm(`${att} phrase${att > 1 ? 's' : ''} non validée${att > 1 ? 's' : ''} ${att > 1 ? 'seront ignorées' : 'sera ignorée'} (aucun point ne sera compté). Terminer quand même ?`)) return;
+  if(!att && !confirm('Terminer votre pad ?')) return;
+  padTerminer();
+}
+/* Amélioration par l'IA (si une clé IA est enregistrée) : relit toutes les phrases non encore validées */
+async function padVoixIA(){
+  const P = window.__spad; if(!P) return;
+  const cibles = P.voix.filter(x => x.etat === 'attente' && !x.edite && !x.ia);
+  const sids = [...new Set(cibles.map(x => x.sid))]; if(!sids.length) return;
+  window.__padVoixIAtxt = '✨ Analyse IA des phrases en cours…'; const t0 = document.getElementById('spv-ia'); if(t0) t0.textContent = window.__padVoixIAtxt;
+  try{
+    const phrases = sids.map(sid => P.voix.find(x => x.sid === sid));
+    const prompt = `Tu aides un éducateur de football à noter des joueurs pendant un entraînement. Il a dicté des phrases ; pour chacune, identifie le joueur concerné, la ou les qualités T.I.P.S concernées (parmi celles de l'exercice) et si l'action est réussie ou ratée. La reconnaissance vocale peut déformer les prénoms : choisis le joueur de la liste le plus proche phonétiquement.
+
+JOUEURS :
+${P.joueurs.map((j, i) => `${i + 1}. ${j.nom}${j.numero != null ? ' (n°' + j.numero + ')' : ''}`).join('\n')}
+
+PHRASES :
+${phrases.map((p, i) => `Phrase ${i + 1} (qualités de l'exercice : ${P.exos[p.exo].tips.map((t, k) => (k + 1) + '=' + t.label).join(' ; ')}) : « ${p.texte} »`).join('\n')}
+
+Réponds UNIQUEMENT avec un tableau JSON valide, sans texte autour ni balises, avec un élément par joueur concerné par chaque phrase :
+[{"phrase":1,"joueur":3,"tips":[1,2],"resultat":"reussi"}]
+"joueur" = numéro de la liste ci-dessus (null si introuvable) ; "tips" = numéros des qualités de la phrase concernée (liste vide si aucune ne correspond) ; "resultat" = "reussi", "rate" ou null si on ne peut pas savoir.`;
+    const rep = await callAI({ prompt, maxTokens: 1500 });
+    const arr = JSON.parse(rep.replace(/```json|```/g, '').trim());
+    if(!Array.isArray(arr)) throw new Error('format');
+    sids.forEach((sid, idx) => {
+      const props = arr.filter(a => a && a.phrase === idx + 1); if(!props.length) return;
+      const base = phrases[idx];
+      const nouvelles = props.map(a => ({ id: uid(), sid, exo: base.exo, texte: base.texte, t: base.t,
+        ji: (Number.isInteger(a.joueur) && a.joueur >= 1 && a.joueur <= P.joueurs.length) ? a.joueur - 1 : -1,
+        tips: (Array.isArray(a.tips) ? a.tips : []).map(k => k - 1).filter(k => k >= 0 && k < P.exos[base.exo].tips.length),
+        res: a.resultat === 'reussi' ? 'p' : a.resultat === 'rate' ? 'm' : '', etat: 'attente', edite: false, ia: true }));
+      const pos = P.voix.findIndex(x => x.sid === sid);
+      P.voix = P.voix.filter(x => !(x.sid === sid && x.etat === 'attente' && !x.edite));
+      P.voix.splice(Math.min(pos, P.voix.length), 0, ...nouvelles);
+    });
+    window.__padVoixIAtxt = '✨ Propositions affinées par l\'IA — vérifiez avant de valider.';
+  }catch(e){ console.error('IA voix', e); window.__padVoixIAtxt = 'Analyse locale utilisée (IA indisponible ou clé IA absente).'; }
+  padSauver();
+  if(window.__spad && window.__spad.step === 'voix') padVoixRender();
 }
 
 /* ----- Fin de séance : fusion des deux pads ----- */
