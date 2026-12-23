@@ -12035,7 +12035,7 @@ function rendu(s,cls){
       else if(b.deco){n.style.padding='.2em .5em';n.style.border=`.12em solid ${cc}`;if(b.deco==='plein')n.style.background=cc}box.append(n);continue}
     const url=URL.createObjectURL(b.blob);urls.push(url);
     const m=el(b.kind==='video'?'video':'img',{className:'m',src:url});
-    if(b.kind==='video')Object.assign(m,{controls:true,playsInline:true,loop:true,muted:true,autoplay:cls==='full'});
+    if(b.kind==='video')Object.assign(m,{controls:true,playsInline:true,loop:false,muted:true,autoplay:cls==='full'});
     m.style.height=taille(b)+'cqh';box.append(m);
   }
   return box;
