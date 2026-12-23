@@ -12020,6 +12020,7 @@ const POLICES=['Oswald','Bebas Neue','Anton','Montserrat','Poppins','Roboto Cond
 const STYLES=[['','Style auto'],['n','Simple'],['g','Gras'],['i','Italique'],['gi','Gras italique']];
 document.head.append(el('link',{rel:'stylesheet',href:'https://fonts.googleapis.com/css2?family=Oswald:wght@400;700&family=Bebas+Neue&family=Anton&family=Montserrat:ital,wght@0,400;0,700;1,400;1,700&family=Poppins:ital,wght@0,400;0,700;1,400;1,700&family=Roboto+Condensed:ital,wght@0,400;0,700;1,400;1,700&family=Playfair+Display:ital,wght@0,400;0,700;1,400;1,700&family=Permanent+Marker&display=swap'}));
 const taille=b=>b.z||(b.t==='media'?[30,50,75]:[70,100,140])[b.s-1]||50;
+const base=b=>b.t==='titre'?44:22;
 const voile=s=>(s.voile??40)/100;
 function rendu(s,cls){
   const box=el('div',{className:'cz-s '+cls+(s.cols?' cols':'')});box.style.background=s.bg;
@@ -12027,7 +12028,7 @@ function rendu(s,cls){
   else if(s.bg==='#ffd200'||s.bg==='#ffffff')box.style.color='#111';
   for(const b of s.blocks){
     const k=taille(b)/100;
-    if(b.t!=='media'){const n=el('div',{className:b.t==='titre'?'h':'p',textContent:b.v});n.style.fontSize=(b.t==='titre'?9:5)*k+'cqmin';if(b.c)n.style.color=b.c;if(b.police)n.style.fontFamily=`'${b.police}',sans-serif`;
+    if(b.t!=='media'){const n=el('div',{className:b.t==='titre'?'h':'p',textContent:b.v});n.style.fontSize=base(b)*k/4.05+'cqmin';if(b.c)n.style.color=b.c;if(b.police)n.style.fontFamily=`'${b.police}',sans-serif`;
       if(b.st){n.style.fontWeight=b.st.includes('g')?700:400;n.style.fontStyle=b.st.includes('i')?'italic':'normal'}
       const cc=b.cc||ROUGE, mot=el('span',{textContent:b.v});n.textContent='';n.append(mot);n.style.maxWidth='100%';
       if(b.u)mot.style.textDecoration='underline';
@@ -12086,7 +12087,8 @@ async function ouvrir(matchId,choisi){
           b.t!=='media'&&el('select',{ariaLabel:'Surlignage ou cadre',onchange:e=>{b.deco=e.target.value;maj()}},...DECOS.map(([v,l])=>new Option(l,v,false,v===(b.deco||'')))),
           b.t!=='media'&&b.deco&&el('label',{},'Couleur du cadre ',el('input',{type:'color',value:b.cc||ROUGE,oninput:e=>{b.cc=e.target.value;live()}})),
           b.t!=='media'&&el('label',{},'Couleur ',el('input',{type:'color',value:b.c||(!s.fond&&(s.bg==='#ffd200'||s.bg==='#ffffff')?'#111111':'#ffffff'),oninput:e=>{b.c=e.target.value;live()}})),
-          b.t!=='media'&&btn('Couleur auto',()=>{delete b.c;maj()}),el('label',{},'Taille ',el('input',{type:'range',min:b.t==='media'?10:30,max:b.t==='media'?100:250,value:taille(b),oninput:e=>{b.z=+e.target.value;live()}})),btn('↑',()=>{if(move(s.blocks,k,-1))maj()}),btn('↓',()=>{if(move(s.blocks,k,1))maj()}),btn('Retirer',()=>{s.blocks.splice(k,1);maj()})))),
+          b.t!=='media'&&btn('Couleur auto',()=>{delete b.c;maj()}),el('label',{},'Taille ',b.t==='media'?el('input',{type:'range',min:10,max:100,value:taille(b),oninput:e=>{b.z=+e.target.value;live()}})
+          :el('input',{type:'number',min:8,max:200,step:1,inputMode:'numeric',style:'width:5em',value:Math.round(base(b)*taille(b)/100),oninput:e=>{const v=+e.target.value;if(v>=8&&v<=200){b.z=v*100/base(b);live()}}})),btn('↑',()=>{if(move(s.blocks,k,-1))maj()}),btn('↓',()=>{if(move(s.blocks,k,1))maj()}),btn('Retirer',()=>{s.blocks.splice(k,1);maj()})))),
       el('div',{className:'row'},btn('+ Grand titre',()=>{s.blocks.push(titre('Grand titre'));maj()}),btn('+ Texte',()=>{s.blocks.push(texte('Votre texte'));maj()}),btn('+ Image ou vidéo',()=>file.click()),file));
   }
   draw();
